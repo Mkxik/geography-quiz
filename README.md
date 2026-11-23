@@ -1,6 +1,6 @@
 # Flags of the World
 
-A local flag quiz built with React, TypeScript, Vite and Tailwind CSS v4. Flag images load from [flagcdn.com](https://flagcdn.com), so it needs an internet connection.
+A local flag quiz built with React, TypeScript, Vite and Tailwind CSS v4. Flag images are bundled in `public/flags/` (SVGs downloaded from [flagcdn.com](https://flagcdn.com)), so the app makes no requests to external image servers.
 
 ## Setup from scratch
 

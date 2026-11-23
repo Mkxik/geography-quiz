@@ -1,7 +1,7 @@
 // Flags of the World dataset.
 // 197 JetPunk countries (193 UN members + Vatican City, Palestine, Kosovo, Taiwan)
 // plus 8 extra territories / home nations = 205 entries.
-// Flag images: flagcdn.com (free, ISO 3166-1 alpha-2 codes; gb-eng / gb-sct / gb-wls for UK nations).
+// Flag images: public/flags/{id}.svg, downloaded from flagcdn.com (ISO 3166-1 alpha-2 codes; gb-eng / gb-sct / gb-wls for UK nations).
 
 export type Continent =
   | 'Africa'
@@ -351,7 +351,7 @@ function toCountry(row: Row, isTerritory: boolean): Country {
     name,
     aliases: aliases.filter((a) => a !== name),
     continent: CONTINENT_BY_CODE[continentCode],
-    flagUrl: `https://flagcdn.com/${id}.svg`,
+    flagUrl: `${import.meta.env.BASE_URL}flags/${id}.svg`,
     similarityGroup,
     colors: [...colorLetters].map((letter) => COLOR_BY_LETTER[letter]),
     features: featureList ? (featureList.split(' ') as FlagFeature[]) : [],

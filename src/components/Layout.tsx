@@ -39,7 +39,7 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="py-6 text-center text-xs text-slate-500">
-        Flag images from <a className="underline hover:text-slate-300" href="https://flagcdn.com" target="_blank" rel="noreferrer">flagcdn.com</a>
+        Flag images bundled with the app, originally from <a className="underline hover:text-slate-300" href="https://flagcdn.com" target="_blank" rel="noreferrer">flagcdn.com</a>
       </footer>
     </div>
   )
