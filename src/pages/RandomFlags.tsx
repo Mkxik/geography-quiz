@@ -39,6 +39,7 @@ export default function RandomFlags() {
           level={level}
           speedTyping={speedTyping}
           bestKey={`random:${poolKey}:${n}:${speedTyping ? 'speed' : 'type'}:${level}`}
+          boardLabel={summary.join(' · ')}
           onRestart={() => setRound((r) => r + 1)}
           onChangeSettings={() => setPlaying(false)}
         />

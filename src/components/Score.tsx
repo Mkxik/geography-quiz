@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { SCORE_LABEL, type Scoreboard } from '../lib/scoring'
 import { formatTime, readBest, saveBest, type BestResult } from '../lib/timing'
+import { SubmitScore } from './SubmitScore'
 
 const fmt = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toLocaleString()}`
 
@@ -30,17 +31,21 @@ export function ScoreStat({ board }: { board: Scoreboard }) {
 
 /**
  * End-of-round points: total, breakdown per kind and the personal best for this configuration.
- * Saves the result once, when it mounts.
+ * Saves the personal best once, when it mounts, and offers to put the result on the leaderboard.
  */
 export function ScoreSummary({
   board,
   bestKey,
+  boardLabel,
   score,
   total,
   timeMs,
 }: {
   board: Scoreboard
+  /** Configuration key, shared by the personal best and the leaderboard board. */
   bestKey: string
+  /** The configuration in words, shown on the leaderboard. */
+  boardLabel: string
   score: number
   total: number
   timeMs: number
@@ -83,6 +88,9 @@ export function ScoreSummary({
             <div className="py-1.5 text-xs text-slate-500">Earned points include the ×{board.multiplier} multiplier.</div>
           )}
         </dl>
+      )}
+      {total > 0 && (
+        <SubmitScore board={bestKey} boardLabel={boardLabel} points={board.total} correct={score} total={total} timeMs={timeMs} />
       )}
     </div>
   )

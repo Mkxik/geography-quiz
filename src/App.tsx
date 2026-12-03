@@ -1,11 +1,14 @@
 import { lazy, Suspense } from 'react'
 import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom'
 import { Layout } from './components/Layout'
+import Challenge from './pages/Challenge'
+import ChallengePlay from './pages/ChallengePlay'
 import ClassicType from './pages/ClassicType'
 import ContinentClicker from './pages/ContinentClicker'
 import Doppelgangers from './pages/Doppelgangers'
 import Explorer from './pages/Explorer'
 import Home from './pages/Home'
+import Leaderboard from './pages/Leaderboard'
 import Learn from './pages/Learn'
 import RandomFlags from './pages/RandomFlags'
 
@@ -31,6 +34,9 @@ const router = createHashRouter(
       <Route path="continents" element={<ContinentClicker />} />
       <Route path="doppelgangers" element={<Doppelgangers />} />
       <Route path="explorer" element={<Explorer />} />
+      <Route path="challenge" element={<Challenge />} />
+      <Route path="c/:code" element={<ChallengePlay />} />
+      <Route path="leaderboard" element={<Leaderboard />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Route>,
   ),

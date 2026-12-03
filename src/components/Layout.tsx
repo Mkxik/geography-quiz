@@ -5,6 +5,7 @@ import { GameGuardContext } from '../lib/gameGuard'
 import { ConfirmDialog } from './ConfirmDialog'
 
 const LINKS = [
+  { to: '/challenge', label: 'Challenge', icon: '⚔️' },
   { to: '/classic', label: 'Classic', icon: '⌨️' },
   { to: '/random', label: 'Random', icon: '🎲' },
   { to: '/map', label: 'Map', icon: '🌐' },
@@ -12,6 +13,7 @@ const LINKS = [
   { to: '/continents', label: 'Continents', icon: '🗺️' },
   { to: '/doppelgangers', label: 'Doppelgängers', icon: '👯' },
   { to: '/explorer', label: 'Explorer', icon: '🔎' },
+  { to: '/leaderboard', label: 'Leaderboard', icon: '🏆' },
 ]
 
 export function Layout() {
@@ -38,7 +40,7 @@ export function Layout() {
         <nav className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4">
           <NavLink to="/" className="mr-2 flex shrink-0 items-center gap-2 font-bold tracking-tight text-white">
             <span className="text-xl">🌍</span>
-            <span className="hidden xl:inline">Flags of the World</span>
+            <span className="hidden 2xl:inline">Flags of the World</span>
           </NavLink>
           <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
             {LINKS.map((link) => (
@@ -53,7 +55,7 @@ export function Layout() {
                 }
               >
                 <span aria-hidden>{link.icon}</span>
-                <span className="hidden lg:inline">{link.label}</span>
+                <span className="hidden xl:inline">{link.label}</span>
               </NavLink>
             ))}
           </div>

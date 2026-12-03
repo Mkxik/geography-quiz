@@ -9,22 +9,28 @@ export function SetupPanel({
   onStart,
   disabled = false,
   note,
+  startLabel = '▶ Start game',
+  title = 'Game settings',
+  description = 'Choose how you want to play. The settings are locked once the game starts.',
 }: {
   children: ReactNode
   onStart: () => void
   disabled?: boolean
+  startLabel?: string
+  title?: string
+  description?: string
   /** Line under the settings, e.g. how many flags the round will have. */
   note?: ReactNode
 }) {
   return (
     <div className="mx-auto max-w-3xl animate-fade-in rounded-3xl bg-slate-900/60 p-6 ring-1 ring-white/10 sm:p-8">
-      <h2 className="text-lg font-bold text-white">Game settings</h2>
-      <p className="mt-1 text-sm text-slate-400">Choose how you want to play. The settings are locked once the game starts.</p>
+      <h2 className="text-lg font-bold text-white">{title}</h2>
+      <p className="mt-1 text-sm text-slate-400">{description}</p>
       <div className="mt-6 flex flex-col gap-5">{children}</div>
       <div className="mt-8 flex flex-col items-center gap-3 border-t border-white/5 pt-6 sm:flex-row sm:justify-between">
         <div className="text-sm text-slate-400">{note}</div>
         <Button variant="primary" onClick={onStart} disabled={disabled} className="w-full px-8 text-base sm:w-auto">
-          ▶ Start game
+          {startLabel}
         </Button>
       </div>
     </div>

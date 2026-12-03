@@ -4,7 +4,7 @@ import { useGameClock } from '../hooks/useGameClock'
 import { useGameRunning } from '../lib/gameGuard'
 import { describe } from '../lib/describe'
 import { flash, preload, shake } from '../lib/feedback'
-import { sample, shuffle } from '../lib/random'
+import { sample, seededRng, shuffle } from '../lib/random'
 import { multiplierFor, POINTS, speedBonus, streakBonus, useScore } from '../lib/scoring'
 import { formatTime, timeBudgetMs, type TimeLevel } from '../lib/timing'
 import { ClockStat } from './ClockStat'
@@ -29,6 +29,8 @@ export function TypedGame({
   level,
   speedTyping,
   bestKey,
+  boardLabel,
+  seed,
   onRestart,
   onChangeSettings,
 }: {
@@ -39,10 +41,16 @@ export function TypedGame({
   level: TimeLevel
   speedTyping: boolean
   bestKey: string
+  boardLabel: string
+  /** Same seed, same flags in the same order (challenges). */
+  seed?: string
   onRestart: () => void
   onChangeSettings: () => void
 }) {
-  const [queue] = useState(() => (count ? sample(pool, count) : shuffle(pool)))
+  const [queue] = useState(() => {
+    const rng = seed ? seededRng(seed) : Math.random
+    return count ? sample(pool, count, rng) : shuffle(pool, rng)
+  })
   const [index, setIndex] = useState(0)
   const [correct, setCorrect] = useState(0)
   const [streak, setStreak] = useState(0)
@@ -128,6 +136,7 @@ export function TypedGame({
         elapsed={Math.min(elapsed, budget ?? elapsed)}
         timeUp={timeUp}
         bestKey={bestKey}
+        boardLabel={boardLabel}
         onRestart={onRestart}
         onChangeSettings={onChangeSettings}
       />
@@ -197,6 +206,7 @@ function TypedSummary({
   elapsed,
   timeUp,
   bestKey,
+  boardLabel,
   onRestart,
   onChangeSettings,
 }: {
@@ -208,6 +218,7 @@ function TypedSummary({
   elapsed: number
   timeUp: boolean
   bestKey: string
+  boardLabel: string
   onRestart: () => void
   onChangeSettings: () => void
 }) {
@@ -226,7 +237,7 @@ function TypedSummary({
           {pct}% · {formatTime(elapsed)}
           {correct > 0 && ` · ${(elapsed / 1000 / Math.max(1, correct + missed.length)).toFixed(1)} s per flag`}
         </p>
-        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={elapsed} />
+        <ScoreSummary board={score} bestKey={bestKey} boardLabel={boardLabel} score={correct} total={total} timeMs={elapsed} />
         <div className="mt-6 flex justify-center gap-2">
           <Button onClick={onChangeSettings}>⚙ Change settings</Button>
           <Button variant="primary" onClick={onRestart}>

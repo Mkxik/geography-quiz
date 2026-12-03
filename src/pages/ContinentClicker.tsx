@@ -56,6 +56,7 @@ export default function ContinentClicker() {
           key={`${continent}-${round}`}
           pool={pools.get(continent)!}
           bestKey={`clicker:${continent}:${includeTerritories ? 'all' : 'sovereign'}`}
+          boardLabel={`${continent} · ${includeTerritories ? 'With territories' : 'Countries only'}`}
           onRestart={() => setRound((r) => r + 1)}
           onBack={() => setContinent(null)}
         />
@@ -111,11 +112,13 @@ export default function ContinentClicker() {
 function ClickerGame({
   pool,
   bestKey,
+  boardLabel,
   onRestart,
   onBack,
 }: {
   pool: Country[]
   bestKey: string
+  boardLabel: string
   onRestart: () => void
   onBack: () => void
 }) {
@@ -210,6 +213,7 @@ function ClickerGame({
               <ScoreSummary
                 board={score}
                 bestKey={bestKey}
+                boardLabel={boardLabel}
                 score={found.size}
                 total={total}
                 timeMs={timeMs}

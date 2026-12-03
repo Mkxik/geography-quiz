@@ -12,23 +12,19 @@ import { TimeLevelSelect } from '../components/TimeLevelSelect'
 import { Button, PageHeader, ProgressBar, Select, Stat, Toggle } from '../components/ui'
 import { allFlags, type Country } from '../data/flagsData'
 import { kindKey, kindsLabel, type KindSet } from '../lib/kinds'
+import { MAP_MODES, type MapMode } from '../lib/mapModes'
 import { useGameClock } from '../hooks/useGameClock'
 import { useGameRunning } from '../lib/gameGuard'
 import { describe } from '../lib/describe'
 import { capitalOf, formatPopulation, populationOf, regionOf } from '../lib/facts'
 import { flash, preload, shake } from '../lib/feedback'
-import { sample } from '../lib/random'
+import { sample, seededRng } from '../lib/random'
 import { multiplierFor, POINTS, proximityPoints, speedBonus, streakBonus, useScore } from '../lib/scoring'
 import { formatTime, timeBudgetMs, timeLevelLabel, type TimeLevel } from '../lib/timing'
 import { distanceKm, framing, hasLocation, loadWorld, nearestIds, toleranceKm, type World } from '../lib/world'
 
-type Mode = 'flag' | 'flag-name' | 'name'
-
-const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: 'flag', label: '🏳️ Flag → map', hint: 'See a flag, find the place on the globe.' },
-  { value: 'flag-name', label: '🏳️ Flag → name + map', hint: 'Name the flag first, then find it on the globe.' },
-  { value: 'name', label: '🔤 Name → map', hint: 'See a name, find the place on the globe.' },
-]
+type Mode = MapMode
+const MODES = MAP_MODES
 
 /** Clicking on a globe is slower than typing, so the time levels get stretched per mode. */
 const TIME_FACTOR: Record<Mode, number> = { flag: 1.5, 'flag-name': 2.5, name: 1.2 }
@@ -85,6 +81,7 @@ export default function MapQuiz() {
           speedTyping={typing}
           showStates={kinds['us-state']}
           bestKey={`map:${mode}:${poolKey}:${n}:${typing ? 'speed' : 'type'}:${level}`}
+          boardLabel={summary.join(' · ')}
           onRestart={() => setRound((r) => r + 1)}
           onChangeSettings={() => setPlaying(false)}
         />
@@ -139,6 +136,47 @@ interface Answer {
 
 type Phase = 'name' | 'map' | 'result'
 
+interface MapGameProps {
+  world: World
+  pool: Country[]
+  count: number
+  mode: Mode
+  level: TimeLevel
+  speedTyping: boolean
+  showStates: boolean
+  bestKey: string
+  boardLabel: string
+  /** Same seed, same places in the same order (challenges). */
+  seed?: string
+  onRestart: () => void
+  onChangeSettings: () => void
+}
+
+/**
+ * A Map Quiz round that loads the globe itself, for challenges. `kinds` picks the places the
+ * same way the Map Quiz page does, so a seed gives everyone the same round.
+ */
+export function MapRound({ kinds, ...props }: Omit<MapGameProps, 'world' | 'pool' | 'showStates'> & { kinds: KindSet }) {
+  const [world, setWorld] = useState<World | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    loadWorld().then(setWorld, (err: Error) => setError(err.message))
+  }, [])
+  const pool = useMemo(
+    () => (world ? allFlags.filter((c) => kinds[c.kind] && hasLocation(world, c.id)) : []),
+    [world, kinds],
+  )
+  if (error) return <p className="text-center text-rose-300">Could not load the map: {error}</p>
+  if (!world) {
+    return (
+      <div className="flex h-96 items-center justify-center text-slate-400">
+        <span className="animate-pulse">Loading the globe…</span>
+      </div>
+    )
+  }
+  return <MapGame {...props} world={world} pool={pool} count={Math.min(props.count, pool.length)} showStates={kinds['us-state']} />
+}
+
 function MapGame({
   world,
   pool,
@@ -148,21 +186,12 @@ function MapGame({
   speedTyping,
   showStates,
   bestKey,
+  boardLabel,
+  seed,
   onRestart,
   onChangeSettings,
-}: {
-  world: World
-  pool: Country[]
-  count: number
-  mode: Mode
-  level: TimeLevel
-  speedTyping: boolean
-  showStates: boolean
-  bestKey: string
-  onRestart: () => void
-  onChangeSettings: () => void
-}) {
-  const [queue] = useState(() => sample(pool, count))
+}: MapGameProps) {
+  const [queue] = useState(() => sample(pool, count, seed ? seededRng(seed) : Math.random))
   const [index, setIndex] = useState(0)
   const [phase, setPhase] = useState<Phase>(mode === 'flag-name' ? 'name' : 'map')
   const [answers, setAnswers] = useState<Answer[]>([])
@@ -402,6 +431,7 @@ function MapGame({
         elapsed={Math.min(elapsed, budget ?? elapsed)}
         timeUp={timeUp}
         bestKey={bestKey}
+        boardLabel={boardLabel}
         onRestart={onRestart}
         onChangeSettings={onChangeSettings}
       />
@@ -549,6 +579,7 @@ function MapSummary({
   elapsed,
   timeUp,
   bestKey,
+  boardLabel,
   onRestart,
   onChangeSettings,
 }: {
@@ -559,6 +590,7 @@ function MapSummary({
   elapsed: number
   timeUp: boolean
   bestKey: string
+  boardLabel: string
   onRestart: () => void
   onChangeSettings: () => void
 }) {
@@ -583,7 +615,7 @@ function MapSummary({
           {pct}% · {formatTime(elapsed)}
           {avgMiss != null && ` · misses were ${avgMiss.toLocaleString()} km off on average`}
         </p>
-        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={max} timeMs={elapsed} />
+        <ScoreSummary board={score} bestKey={bestKey} boardLabel={boardLabel} score={correct} total={max} timeMs={elapsed} />
         <div className="mt-6 flex justify-center gap-2">
           <Button onClick={onChangeSettings}>⚙ Change settings</Button>
           <Button variant="primary" onClick={onRestart}>

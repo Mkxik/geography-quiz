@@ -8,7 +8,7 @@ import { useGameRunning } from '../lib/gameGuard'
 import { flagsData, type Country, type SimilarityGroup } from '../data/flagsData'
 import { flash, preload, shake } from '../lib/feedback'
 import { buildGroups } from '../lib/groups'
-import { sample, shuffle } from '../lib/random'
+import { sample, seededRng, shuffle, type Rng } from '../lib/random'
 import { now, POINTS, speedBonus, streakBonus, useScore } from '../lib/scoring'
 
 const FIFTY_FIFTY_COST = 40
@@ -22,16 +22,19 @@ interface Round {
   options: Country[]
 }
 
-function buildRounds(countries: Country[], length: number | 'all'): Round[] {
+function buildRounds(countries: Country[], length: number | 'all', rng: Rng): Round[] {
   const groups = buildGroups(countries)
-  const candidates = shuffle(groups.flatMap((g) => g.members.map((target) => ({ target, group: g }))))
+  const candidates = shuffle(
+    groups.flatMap((g) => g.members.map((target) => ({ target, group: g }))),
+    rng,
+  )
   const picked = length === 'all' ? candidates : candidates.slice(0, length)
   return picked.map(({ target, group }) => {
     const others = group.members.filter((m) => m.id !== target.id)
     return {
       target,
       group: group.name,
-      options: shuffle([target, ...sample(others, MAX_OPTIONS - 1)]),
+      options: shuffle([target, ...sample(others, MAX_OPTIONS - 1, rng)], rng),
     }
   })
 }
@@ -56,6 +59,7 @@ export default function Doppelgangers() {
           pool={pool}
           length={length}
           bestKey={`doppelgangers:${length}:${includeTerritories ? 'all' : 'sovereign'}`}
+          boardLabel={summary.join(' · ')}
           onRestart={() => setRound((r) => r + 1)}
           onChangeSettings={() => setPlaying(false)}
         />
@@ -99,20 +103,25 @@ interface Mistake {
   picked: Country
 }
 
-function DoppelgangerGame({
+export function DoppelgangerGame({
   pool,
   length,
   bestKey,
+  boardLabel,
+  seed,
   onRestart,
   onChangeSettings,
 }: {
   pool: Country[]
   length: number | 'all'
   bestKey: string
+  boardLabel: string
+  /** Same seed, same questions in the same order (challenges). */
+  seed?: string
   onRestart: () => void
   onChangeSettings: () => void
 }) {
-  const [rounds] = useState(() => buildRounds(pool, length))
+  const [rounds] = useState(() => buildRounds(pool, length, seed ? seededRng(seed) : Math.random))
   const [index, setIndex] = useState(0)
   const [correctCount, setScore] = useState(0)
   const [streak, setStreak] = useState(0)
@@ -188,6 +197,7 @@ function DoppelgangerGame({
         bestStreak={bestStreak}
         mistakes={mistakes}
         bestKey={bestKey}
+        boardLabel={boardLabel}
         timeMs={timeMs}
         onRestart={onRestart}
         onChangeSettings={onChangeSettings}
@@ -298,6 +308,7 @@ function Summary({
   bestStreak,
   mistakes,
   bestKey,
+  boardLabel,
   timeMs,
   onRestart,
   onChangeSettings,
@@ -308,6 +319,7 @@ function Summary({
   bestStreak: number
   mistakes: Mistake[]
   bestKey: string
+  boardLabel: string
   timeMs: number
   onRestart: () => void
   onChangeSettings: () => void
@@ -323,7 +335,7 @@ function Summary({
         <p className="text-slate-400">
           {pct}% correct · best streak {bestStreak}
         </p>
-        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={timeMs} />
+        <ScoreSummary board={score} bestKey={bestKey} boardLabel={boardLabel} score={correct} total={total} timeMs={timeMs} />
         <div className="mt-6 flex justify-center gap-2">
           <Button onClick={onChangeSettings}>⚙ Change settings</Button>
           <Button variant="primary" onClick={onRestart}>

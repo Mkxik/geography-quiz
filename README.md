@@ -40,6 +40,8 @@ The app uses hash routing (`/#/classic`), so links keep working on Pages without
 | `#/continents` | **B · Continent Clicker**: find each named flag in a continent's grid |
 | `#/doppelgangers` | **C · Doppelgängers**: pick the right flag from 2 to 6 lookalikes in the same `similarityGroup` |
 | `#/explorer` | **D · Explorer**: filter the gallery by color (all / any / only these), feature, continent and name |
+| `#/challenge` | **Challenge friends**: pick a game (Name the flags, Map Quiz, Doppelgängers) and settings, get a link like `#/c/m.flag.10.c.0.medium.k3j9x2?by=Anna`. The link holds the settings and a seed, so everyone plays the same round; results go to the challenge's own standings (first saved result per browser) |
+| `#/leaderboard` | **Leaderboard**: best score per player for every game and setting |
 
 Games start from a settings card (mode, flags, typing, time level) and keep those settings until the round ends or you end it. While a round is running, leaving it (header links, Back, End game, reload) asks for confirmation first.
 
@@ -66,6 +68,16 @@ Earned points are multiplied by the time level (×1 Relaxed … ×3 Expert) and 
 
 Hints cost points: names have Region (−25), Capital (−40), next letter (−30 each) and 4 choices (−60); the globe has Show region (−30, highlights the UN subregion / US census division and flies there), 3 places (−50, the target and its two nearest neighbours), Facts (−20: capital, population, area, hemisphere, sovereign) and, in Name → map, Show flag (−30); Continent Clicker has Narrow to 4 (−40) and Flag colors (−25); Doppelgängers has 50 / 50 (−40).
 
+## Shared leaderboard (Supabase)
+
+After a round, players can put their name and score on the leaderboard. Scores are stored in a [Supabase](https://supabase.com) table through its REST API; without configuration they stay in the browser (localStorage), so the app works without it.
+
+1. Create a free Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL editor. Row level security lets the public key only read and add scores.
+2. In the repository settings, *Secrets and variables → Actions → Variables*, add `SUPABASE_URL` (Project URL) and `SUPABASE_KEY` (the publishable / anon key; it is public by design), as repository variables or as variables of the `github-pages` environment.
+3. Re-run the *Deploy to GitHub Pages* workflow. Locally, put the same values in `.env.local` as `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY`.
+
+Scores are sent by the browser, so a determined player can fake one; it is a leaderboard for friends, not a tournament.
+
 ## Structure
 
 ```
@@ -83,8 +95,10 @@ src/
   components/NameAnswer answer field with speed typing and name hints (typing games + map quiz)
   components/GameSetup  settings card before a game, read-only settings while playing
   lib/gameGuard.ts      "a game is running" context; Layout blocks leaving it (useBlocker)
+  lib/leaderboard.ts    shared scores (Supabase REST) with a localStorage fallback
+  lib/challenge.ts      challenge links: settings + seed in the URL
+  lib/random.ts         shuffle / sample, seeded RNG for challenges
   lib/groups.ts         builds lookalike groups from similarityGroup
-  lib/random.ts         shuffle / sample
   lib/feedback.ts       green/red flash + shake (Web Animations API)
   components/           Layout, FlagImage (fade-in + skeleton), UI primitives
   pages/                Home + the modes

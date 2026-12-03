@@ -51,6 +51,7 @@ export default function ClassicType() {
           level={level}
           speedTyping={speedTyping}
           bestKey={`classic:${scope}:${includeTerritories ? 'all' : 'sovereign'}:${speedTyping ? 'speed' : 'type'}:${level}`}
+          boardLabel={summary.join(' · ')}
           onRestart={() => setRound((r) => r + 1)}
           onChangeSettings={() => setPlaying(false)}
         />
