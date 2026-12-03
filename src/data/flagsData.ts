@@ -1,7 +1,10 @@
 // Flags of the World dataset.
-// 197 JetPunk countries (193 UN members + Vatican City, Palestine, Kosovo, Taiwan)
-// plus 8 extra territories / home nations = 205 entries.
-// Flag images: public/flags/{id}.svg, downloaded from flagcdn.com (ISO 3166-1 alpha-2 codes; gb-eng / gb-sct / gb-wls for UK nations).
+// 197 JetPunk countries (193 UN members + Vatican City, Palestine, Kosovo, Taiwan),
+// 52 territories / home nations, and the 50 US states (kept apart in `usStates`).
+// Flag images: public/flags/{id}.svg, downloaded from flagcdn.com
+// (ISO 3166-1 alpha-2 codes; gb-eng / gb-sct / gb-wls / gb-nir for UK nations; us-xx for US states).
+// Territories whose flag is identical to the sovereign's (Bouvet Island, Svalbard, Heard Island,
+// Saint Martin, US Minor Outlying Islands) are left out: they cannot be told apart.
 
 export type Continent =
   | 'Africa'
@@ -10,6 +13,7 @@ export type Continent =
   | 'North America'
   | 'South America'
   | 'Oceania'
+  | 'Antarctica'
 
 export const CONTINENTS: Continent[] = [
   'Africa',
@@ -18,6 +22,7 @@ export const CONTINENTS: Continent[] = [
   'North America',
   'South America',
   'Oceania',
+  'Antarctica',
 ]
 
 export type FlagColor = 'red' | 'white' | 'blue' | 'yellow' | 'green' | 'black' | 'orange'
@@ -91,8 +96,10 @@ export type SimilarityGroup =
   | 'Caribbean Vertical'
   | 'None'
 
+export type FlagKind = 'country' | 'territory' | 'us-state'
+
 export interface Country {
-  /** ISO 3166-1 alpha-2 code (lowercase), or flagcdn subdivision code (gb-eng, gb-sct, gb-wls). */
+  /** ISO 3166-1 alpha-2 code (lowercase), or flagcdn subdivision code (gb-eng, us-tx, ...). */
   id: string
   name: string
   aliases: string[]
@@ -101,11 +108,14 @@ export interface Country {
   similarityGroup: SimilarityGroup
   colors: FlagColor[]
   features: FlagFeature[]
-  /** true for the 8 entities outside the 197-country list (territories, UK home nations). */
+  /** true for every entry outside the 197-country list (territories, UK home nations, US states). */
   isTerritory: boolean
+  kind: FlagKind
+  /** Who the territory or state belongs to, e.g. "United Kingdom". Undefined for countries. */
+  sovereign?: string
 }
 
-type ContinentCode = 'AF' | 'AS' | 'EU' | 'NA' | 'SA' | 'OC'
+type ContinentCode = 'AF' | 'AS' | 'EU' | 'NA' | 'SA' | 'OC' | 'AN'
 
 const CONTINENT_BY_CODE: Record<ContinentCode, Continent> = {
   AF: 'Africa',
@@ -114,6 +124,7 @@ const CONTINENT_BY_CODE: Record<ContinentCode, Continent> = {
   NA: 'North America',
   SA: 'South America',
   OC: 'Oceania',
+  AN: 'Antarctica',
 }
 
 const COLOR_BY_LETTER: Record<string, FlagColor> = {
@@ -340,28 +351,141 @@ const TERRITORY_ROWS: Row[] = [
   ['gb-eng', 'England', 'EU', 'Red & White Cross', 'wr', 'cross'],
   ['gb-sct', 'Scotland', 'EU', 'Saltire', 'bw', 'cross diagonal', ['Alba']],
   ['gb-wls', 'Wales', 'EU', 'Dragon', 'wgr', 'animal', ['Cymru']],
+  ['gb-nir', 'Northern Ireland', 'EU', 'Red & White Cross', 'wry', 'cross star emblem', ['Ulster']],
   ['hk', 'Hong Kong', 'AS', 'Red Field Emblem', 'rw', 'star', ['HK', 'Hongkong']],
   ['mo', 'Macau', 'AS', 'None', 'gwy', 'star', ['Macao']],
+  // British Overseas Territories and Crown Dependencies
+  ['ai', 'Anguilla', 'NA', 'Union Jack Ensign', 'bwro', 'cross animal emblem'],
+  ['bm', 'Bermuda', 'NA', 'Union Jack Ensign', 'rwbg', 'cross animal emblem'],
+  ['io', 'British Indian Ocean Territory', 'AS', 'Union Jack Ensign', 'bwrgy', 'cross emblem', ['BIOT', 'Chagos Islands', 'Chagos']],
+  ['vg', 'British Virgin Islands', 'NA', 'Union Jack Ensign', 'bwgyr', 'cross emblem', ['BVI', 'Virgin Islands (British)']],
+  ['ky', 'Cayman Islands', 'NA', 'Union Jack Ensign', 'bwrgy', 'cross star animal emblem', ['Caymans', 'Cayman']],
+  ['fk', 'Falkland Islands', 'SA', 'Union Jack Ensign', 'bwrgy', 'cross animal emblem', ['Falklands', 'Malvinas', 'Islas Malvinas']],
+  ['gi', 'Gibraltar', 'EU', 'None', 'wry', 'emblem'],
+  ['gg', 'Guernsey', 'EU', 'Red & White Cross', 'wry', 'cross'],
+  ['im', 'Isle of Man', 'EU', 'None', 'rwy', 'emblem', ['Mann', 'Ellan Vannin']],
+  ['je', 'Jersey', 'EU', 'Saltire', 'wry', 'cross diagonal emblem'],
+  ['ms', 'Montserrat', 'NA', 'Union Jack Ensign', 'bwgo', 'cross emblem'],
+  ['pn', 'Pitcairn Islands', 'OC', 'Union Jack Ensign', 'bwgry', 'cross emblem', ['Pitcairn']],
+  ['sh', 'Saint Helena, Ascension and Tristan da Cunha', 'AF', 'Union Jack Ensign', 'bwryk', 'cross animal emblem', ['Saint Helena', 'St Helena', 'Ascension and Tristan da Cunha']],
+  ['gs', 'South Georgia', 'AN', 'Union Jack Ensign', 'bwrgy', 'cross animal emblem', ['South Georgia and the South Sandwich Islands', 'South Sandwich Islands']],
+  ['tc', 'Turks and Caicos Islands', 'NA', 'Union Jack Ensign', 'bwyrg', 'cross animal emblem', ['Turks and Caicos', 'TCI']],
+  // France
+  ['gf', 'French Guiana', 'SA', 'Diagonal Band', 'gyr', 'star diagonal', ['Guyane']],
+  ['pf', 'French Polynesia', 'OC', 'Red-White-Red', 'rwyb', 'sun emblem', ['Tahiti', 'Polynesia']],
+  ['tf', 'French Southern and Antarctic Lands', 'AN', 'None', 'bwr', 'star emblem', ['French Southern Territories', 'TAAF']],
+  ['gp', 'Guadeloupe', 'NA', 'None', 'kbgy', 'sun emblem'],
+  ['mq', 'Martinique', 'NA', 'Hoist Triangle', 'rgk', 'triangle'],
+  ['yt', 'Mayotte', 'AF', 'None', 'wrby', 'animal emblem'],
+  ['nc', 'New Caledonia', 'OC', 'None', 'brgyk', 'circle emblem', ['Kanaky']],
+  ['re', 'Réunion', 'AF', 'None', 'bry', 'sun triangle', ['Reunion']],
+  ['bl', 'Saint Barthélemy', 'NA', 'None', 'wbyr', 'emblem', ['Saint Barthelemy', 'St Barts', 'St Barths', 'Saint Barth']],
+  ['pm', 'Saint Pierre and Miquelon', 'NA', 'None', 'bywrg', 'cross emblem'],
+  ['wf', 'Wallis and Futuna', 'OC', 'None', 'rwb', 'cross'],
+  // United States
+  ['as', 'American Samoa', 'OC', 'None', 'bwry', 'triangle animal'],
+  ['gu', 'Guam', 'OC', 'None', 'brgy', 'emblem'],
+  ['mp', 'Northern Mariana Islands', 'OC', 'None', 'bw', 'star emblem', ['Northern Marianas', 'CNMI', 'Marianas']],
+  ['vi', 'United States Virgin Islands', 'NA', 'None', 'wybgr', 'animal emblem', ['US Virgin Islands', 'USVI', 'Virgin Islands (US)', 'American Virgin Islands']],
+  // Netherlands
+  ['aw', 'Aruba', 'NA', 'None', 'byrw', 'star'],
+  ['bq', 'Caribbean Netherlands', 'NA', 'None', 'ywbrk', 'star circle', ['Bonaire', 'BES Islands', 'Bonaire, Sint Eustatius and Saba']],
+  ['cw', 'Curaçao', 'NA', 'None', 'byw', 'star', ['Curacao']],
+  ['sx', 'Sint Maarten', 'NA', 'Hoist Triangle', 'rbwyg', 'triangle emblem', ['Saint Martin (Dutch)']],
+  // Nordic
+  ['ax', 'Åland Islands', 'EU', 'Nordic Cross', 'byr', 'cross', ['Aland', 'Aland Islands', 'Ahvenanmaa']],
+  ['fo', 'Faroe Islands', 'EU', 'Nordic Cross', 'wbr', 'cross', ['Faroes', 'Faeroe Islands', 'Føroyar']],
+  // Australia and New Zealand
+  ['cx', 'Christmas Island', 'OC', 'None', 'bgyw', 'star circle map diagonal animal'],
+  ['cc', 'Cocos (Keeling) Islands', 'OC', 'None', 'gy', 'star crescent circle emblem', ['Cocos Islands', 'Keeling Islands', 'Cocos']],
+  ['nf', 'Norfolk Island', 'OC', 'Tricolor-Vertical Green-White', 'gw', 'emblem', ['Norfolk']],
+  ['ck', 'Cook Islands', 'OC', 'Union Jack Ensign', 'bwr', 'star cross', ['Cook Is']],
+  ['nu', 'Niue', 'OC', 'None', 'ybwr', 'star cross'],
+  ['tk', 'Tokelau', 'OC', 'None', 'byw', 'star emblem'],
+  ['aq', 'Antarctica', 'AN', 'None', 'bw', 'map'],
 ]
 
-function toCountry(row: Row, isTerritory: boolean): Country {
+const SOVEREIGN: Record<string, string> = {
+  eh: 'Disputed (Morocco / Sahrawi Republic)',
+  pr: 'United States', as: 'United States', gu: 'United States', mp: 'United States', vi: 'United States',
+  gl: 'Denmark', fo: 'Denmark',
+  'gb-eng': 'United Kingdom', 'gb-sct': 'United Kingdom', 'gb-wls': 'United Kingdom', 'gb-nir': 'United Kingdom',
+  ai: 'United Kingdom', bm: 'United Kingdom', io: 'United Kingdom', vg: 'United Kingdom', ky: 'United Kingdom',
+  fk: 'United Kingdom', gi: 'United Kingdom', ms: 'United Kingdom', pn: 'United Kingdom', sh: 'United Kingdom',
+  gs: 'United Kingdom', tc: 'United Kingdom',
+  gg: 'British Crown Dependency', im: 'British Crown Dependency', je: 'British Crown Dependency',
+  hk: 'China', mo: 'China',
+  gf: 'France', pf: 'France', tf: 'France', gp: 'France', mq: 'France', yt: 'France', nc: 'France', re: 'France',
+  bl: 'France', pm: 'France', wf: 'France',
+  aw: 'Netherlands', bq: 'Netherlands', cw: 'Netherlands', sx: 'Netherlands',
+  ax: 'Finland',
+  cx: 'Australia', cc: 'Australia', nf: 'Australia',
+  ck: 'New Zealand', nu: 'New Zealand', tk: 'New Zealand',
+  aq: 'Antarctic Treaty',
+}
+
+/** [id, name, aliases?] – flag tags are not filled in for states; they are only used by the learn, random and map modes. */
+const US_STATE_ROWS: [string, string, string[]?][] = [
+  ['us-al', 'Alabama'], ['us-ak', 'Alaska'], ['us-az', 'Arizona'], ['us-ar', 'Arkansas'], ['us-ca', 'California'],
+  ['us-co', 'Colorado'], ['us-ct', 'Connecticut'], ['us-de', 'Delaware'], ['us-fl', 'Florida'], ['us-ga', 'Georgia', ['Georgia (US state)']],
+  ['us-hi', 'Hawaii', ["Hawai'i"]], ['us-id', 'Idaho'], ['us-il', 'Illinois'], ['us-in', 'Indiana'], ['us-ia', 'Iowa'],
+  ['us-ks', 'Kansas'], ['us-ky', 'Kentucky'], ['us-la', 'Louisiana'], ['us-me', 'Maine'], ['us-md', 'Maryland'],
+  ['us-ma', 'Massachusetts'], ['us-mi', 'Michigan'], ['us-mn', 'Minnesota'], ['us-ms', 'Mississippi'], ['us-mo', 'Missouri'],
+  ['us-mt', 'Montana'], ['us-ne', 'Nebraska'], ['us-nv', 'Nevada'], ['us-nh', 'New Hampshire'], ['us-nj', 'New Jersey'],
+  ['us-nm', 'New Mexico'], ['us-ny', 'New York', ['New York State']], ['us-nc', 'North Carolina'], ['us-nd', 'North Dakota'], ['us-oh', 'Ohio'],
+  ['us-ok', 'Oklahoma'], ['us-or', 'Oregon'], ['us-pa', 'Pennsylvania'], ['us-ri', 'Rhode Island'], ['us-sc', 'South Carolina'],
+  ['us-sd', 'South Dakota'], ['us-tn', 'Tennessee'], ['us-tx', 'Texas'], ['us-ut', 'Utah'], ['us-vt', 'Vermont'],
+  ['us-va', 'Virginia'], ['us-wa', 'Washington', ['Washington State']], ['us-wv', 'West Virginia'], ['us-wi', 'Wisconsin'], ['us-wy', 'Wyoming'],
+]
+
+const flagUrl = (id: string) => `${import.meta.env.BASE_URL}flags/${id}.svg`
+
+function toCountry(row: Row, kind: FlagKind): Country {
   const [id, name, continentCode, similarityGroup, colorLetters, featureList, aliases = []] = row
   return {
     id,
     name,
     aliases: aliases.filter((a) => a !== name),
     continent: CONTINENT_BY_CODE[continentCode],
-    flagUrl: `${import.meta.env.BASE_URL}flags/${id}.svg`,
+    flagUrl: flagUrl(id),
     similarityGroup,
     colors: [...colorLetters].map((letter) => COLOR_BY_LETTER[letter]),
     features: featureList ? (featureList.split(' ') as FlagFeature[]) : [],
-    isTerritory,
+    isTerritory: kind !== 'country',
+    kind,
+    sovereign: SOVEREIGN[id],
   }
 }
 
+const byName = (a: Country, b: Country) => a.name.localeCompare(b.name)
+
+/** Countries + territories: the pool of every quiz except the US-state options. */
 export const flagsData: Country[] = [
-  ...COUNTRY_ROWS.map((row) => toCountry(row, false)),
-  ...TERRITORY_ROWS.map((row) => toCountry(row, true)),
-].sort((a, b) => a.name.localeCompare(b.name))
+  ...COUNTRY_ROWS.map((row) => toCountry(row, 'country')),
+  ...TERRITORY_ROWS.map((row) => toCountry(row, 'territory')),
+].sort(byName)
+
+export const usStates: Country[] = US_STATE_ROWS.map(([id, name, aliases = []]) => ({
+  id,
+  name,
+  aliases,
+  continent: 'North America' as const,
+  flagUrl: flagUrl(id),
+  similarityGroup: 'None' as const,
+  colors: [],
+  features: [],
+  isTerritory: true,
+  kind: 'us-state' as const,
+  sovereign: 'United States',
+})).sort(byName)
+
+export const allFlags: Country[] = [...flagsData, ...usStates]
 
 export const SOVEREIGN_COUNT = COUNTRY_ROWS.length
+export const TERRITORY_COUNT = TERRITORY_ROWS.length
+
+export const KIND_LABEL: Record<FlagKind, string> = {
+  country: 'Country',
+  territory: 'Territory',
+  'us-state': 'US state',
+}

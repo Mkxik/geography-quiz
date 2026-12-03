@@ -12,6 +12,7 @@ const CONTINENT_STYLE: Record<Continent, { icon: string; accent: string }> = {
   'North America': { icon: '🌎', accent: 'from-emerald-500/25 ring-emerald-400/30' },
   'South America': { icon: '🦜', accent: 'from-lime-500/25 ring-lime-400/30' },
   Oceania: { icon: '🏝️', accent: 'from-cyan-500/25 ring-cyan-400/30' },
+  Antarctica: { icon: '🧊', accent: 'from-indigo-500/25 ring-indigo-400/30' },
 }
 
 export default function ContinentClicker() {
@@ -63,7 +64,7 @@ export default function ContinentClicker() {
         </label>
       </PageHeader>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {CONTINENTS.map((c, i) => {
+        {CONTINENTS.filter((c) => pools.get(c)!.length > 0).map((c, i) => {
           const pool = pools.get(c)!
           return (
             <button

@@ -1,4 +1,4 @@
-import { flagsData, type Country } from '../data/flagsData'
+import { allFlags, type Country } from '../data/flagsData'
 
 /** Lowercase, strip diacritics, "&" → "and", "St." → "saint", drop "the" and every non-alphanumeric char. */
 export function normalize(input: string): string {
@@ -41,7 +41,7 @@ export function acceptedNames(country: Country): string[] {
 
 export type MatchResult = 'exact' | 'fuzzy' | 'none'
 
-const NAMES_BY_ID = new Map(flagsData.map((c) => [c.id, acceptedNames(c)]))
+const NAMES_BY_ID = new Map(allFlags.map((c) => [c.id, acceptedNames(c)]))
 
 function bestDistance(guess: string, names: string[]): number {
   return Math.min(...names.map((name) => levenshtein(guess, name)))

@@ -1,15 +1,42 @@
 import { Link } from 'react-router-dom'
 import { FlagImage } from '../components/FlagImage'
-import { CONTINENTS, flagsData, SOVEREIGN_COUNT } from '../data/flagsData'
+import { allFlags, CONTINENTS, SOVEREIGN_COUNT, TERRITORY_COUNT, usStates } from '../data/flagsData'
 import { doppelgangerGroups } from '../lib/groups'
 
 const MODES = [
+  {
+    to: '/random',
+    title: 'Random Flags',
+    tag: 'New · Timed',
+    icon: '🎲',
+    description: 'X random flags from countries, territories and US states. Pick a time level and beat the clock.',
+    accent: 'from-amber-500/25 to-amber-500/0 ring-amber-400/30',
+    flags: ['bm', 'ky', 'us-tx', 'fo'],
+  },
+  {
+    to: '/map',
+    title: 'Map Quiz',
+    tag: 'New · Globe',
+    icon: '🌐',
+    description: 'Find a flag or a name on a 3D globe. Zoom in for the tiny ones, or name the flag first and then place it.',
+    accent: 'from-teal-500/25 to-teal-500/0 ring-teal-400/30',
+    flags: ['va', 'mc', 'tv', 'gi'],
+  },
+  {
+    to: '/learn',
+    title: 'Learn',
+    tag: 'New · Flashcards',
+    icon: '🎓',
+    description: 'Spaced-repetition flashcards and a browsable gallery for countries, territories and all 50 US states.',
+    accent: 'from-fuchsia-500/25 to-fuchsia-500/0 ring-fuchsia-400/30',
+    flags: ['us-ca', 'us-ny', 'gb-sct', 'pf'],
+  },
   {
     to: '/classic',
     title: 'Classic Type',
     tag: 'Mode A',
     icon: '⌨️',
-    description: 'One flag at a time. Type the country name, with typos and aliases forgiven.',
+    description: 'Every flag of a region, one at a time. Type the name, with typos and aliases forgiven. Optional time limit.',
     accent: 'from-sky-500/25 to-sky-500/0 ring-sky-400/30',
     flags: ['br', 'jp', 'ca', 'za'],
   },
@@ -42,7 +69,7 @@ const MODES = [
   },
 ]
 
-const flagById = new Map(flagsData.map((c) => [c.id, c]))
+const flagById = new Map(allFlags.map((c) => [c.id, c]))
 
 export default function Home() {
   return (
@@ -54,11 +81,11 @@ export default function Home() {
           <span className="bg-gradient-to-r from-sky-400 via-violet-400 to-rose-400 bg-clip-text text-transparent">World</span>
         </h1>
         <p className="mx-auto mt-4 max-w-xl text-slate-400">
-          {SOVEREIGN_COUNT} countries plus {flagsData.length - SOVEREIGN_COUNT} territories and home nations. Four ways
-          to learn them.
+          {SOVEREIGN_COUNT} countries, {TERRITORY_COUNT} territories and home nations, and all {usStates.length} US
+          states. Seven ways to learn them.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3 text-sm">
-          <span className="rounded-full bg-slate-900 px-3 py-1 text-slate-300 ring-1 ring-white/10">{flagsData.length} flags</span>
+          <span className="rounded-full bg-slate-900 px-3 py-1 text-slate-300 ring-1 ring-white/10">{allFlags.length} flags</span>
           <span className="rounded-full bg-slate-900 px-3 py-1 text-slate-300 ring-1 ring-white/10">{CONTINENTS.length} continents</span>
           <span className="rounded-full bg-slate-900 px-3 py-1 text-slate-300 ring-1 ring-white/10">
             {doppelgangerGroups.length} lookalike groups
@@ -66,7 +93,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="grid gap-4 sm:grid-cols-2">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {MODES.map((mode, i) => (
           <Link
             key={mode.to}
