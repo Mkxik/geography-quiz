@@ -35,7 +35,7 @@ The app uses hash routing (`/#/classic`), so links keep working on Pages without
 | --- | --- |
 | `#/classic` | **A · Classic Type**: type the name of every flag in a region. Aliases, accents and small typos are accepted (Enter checks close spellings, Esc skips). Optional time level |
 | `#/random` | **Random Flags**: x random flags (10–100) from countries, territories and/or US states, against the clock |
-| `#/map` | **Map Quiz**: on a 3D globe, find a flag (Flag → map), a name (Name → map), or name the flag and then find it (Flag → name + map). Drag to rotate, scroll / pinch / buttons to zoom; small places are dots |
+| `#/map` | **Map Quiz**: on a 3D globe, find a flag (Flag → map), a name (Name → map), or name the flag and then find it (Flag → name + map). Countries, territories and US states in any combination. Drag to rotate (with momentum), scroll / pinch / buttons to zoom towards the cursor; small places are dots |
 | `#/learn` | **Learn**: spaced-repetition flashcards (Leitner boxes in localStorage) and a browsable gallery; decks for countries, territories, US states, everything |
 | `#/continents` | **B · Continent Clicker**: find each named flag in a continent's grid |
 | `#/doppelgangers` | **C · Doppelgängers**: pick the right flag from 2 to 6 lookalikes in the same `similarityGroup` |
@@ -45,6 +45,25 @@ The app uses hash routing (`/#/classic`), so links keep working on Pages without
 
 Classic, Random and Map Quiz take a time level: Relaxed (stopwatch only), Easy 20 s, Medium 10 s, Hard 6 s, Expert 3 s per flag. The budget is for the whole round (Map Quiz stretches it ×1.2–2.5); when it runs out, the remaining flags count as not reached. The best result per configuration is kept in localStorage.
 
+## Points
+
+Every mode scores points (`src/lib/scoring.ts`):
+
+| | Points |
+| --- | --- |
+| Name typed / flag picked / place found | 100 / 100 / 150 |
+| Speed bonus (falls to 0 over 12 s / 8 s / 20 s) | up to 100 / 50 / 100 |
+| Missed click within 2,500 km | up to 100, the closer the more |
+| Streak | +10 per answer in a row, up to +50 |
+| Time left when the round ends early | 3 per second |
+| Typo accepted / wrong name / wrong pick | −15 / −10 / −25 |
+
+Earned points are multiplied by the time level (×1 Relaxed … ×3 Expert) and by ×0.6 in **speed typing** (after 3 letters, a start that fits only one place is completed and submitted; one that fits several shows them to pick with a click or Tab). Penalties are not multiplied, so a round can end below zero. The best points per configuration are kept in localStorage.
+
+## Hints
+
+Hints cost points: names have Region (−25), Capital (−40), next letter (−30 each) and 4 choices (−60); the globe has Show region (−30, highlights the UN subregion / US census division and flies there), 3 places (−50, the target and its two nearest neighbours), Facts (−20: capital, population, area, hemisphere, sovereign) and, in Name → map, Show flag (−30); Continent Clicker has Narrow to 4 (−40) and Flag colors (−25); Doppelgängers has 50 / 50 (−40).
+
 ## Structure
 
 ```
@@ -52,10 +71,13 @@ src/
   data/flagsData.ts     flagsData: 197 countries + 52 territories; usStates: 50 US states; allFlags
   lib/matching.ts       normalize + Levenshtein answer checking
   lib/timing.ts         time levels, budgets, best results
+  lib/scoring.ts        points, multipliers, useScore
+  lib/facts.ts          region / capital / population for hints (data/regions.json, data/capitals.ts)
   lib/learning.ts       Leitner boxes for the Learn mode
   lib/world.ts          loads world.json, hit testing, distances
   components/Globe.tsx  canvas orthographic globe (d3-geo): rotate, zoom to cursor, pick, fly-to
   components/TypedGame  type-the-name round shared by Classic and Random
+  components/NameAnswer answer field with speed typing and name hints (typing games + map quiz)
   lib/groups.ts         builds lookalike groups from similarityGroup
   lib/random.ts         shuffle / sample
   lib/feedback.ts       green/red flash + shake (Web Animations API)
@@ -67,7 +89,7 @@ scripts/build-geo.mjs   rebuilds public/geo/world.json from Natural Earth GeoJSO
 ## Data notes
 
 - The 197 countries are JetPunk's list: 193 UN members plus Vatican City, Palestine, Kosovo and Taiwan. The 52 territories are every other ISO 3166-1 entry flagcdn has, plus the four UK home nations. Bouvet Island, Svalbard, Heard Island, Saint Martin and the US Minor Outlying Islands are left out because their flag is the sovereign's.
-- US states have no `colors` / `features` tags, so they appear in Learn and Random only, not in Explorer or Doppelgängers.
-- Map data: `node scripts/build-geo.mjs <dir>` with `ne_50m_admin_0_countries`, `ne_50m_admin_0_map_units` and `ne_50m_admin_0_tiny_countries` GeoJSON (v5.1.2, e.g. from `https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@v5.1.2/geojson/`). Map units give the UK home nations and French overseas departments their own shapes; tiny-country points give every small place a clickable dot.
+- US states have no `colors` / `features` tags, so they appear in Learn, Classic, Random and Map Quiz, not in Explorer or Doppelgängers.
+- Map data: `node scripts/build-geo.mjs <dir>` with `ne_50m_admin_0_countries`, `ne_50m_admin_0_map_units`, `ne_50m_admin_0_tiny_countries` and `ne_50m_admin_1_states_provinces` GeoJSON (v5.1.2, e.g. from `https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@v5.1.2/geojson/`). Map units give the UK home nations and French overseas departments their own shapes; tiny-country points give every small place a clickable dot. The script also writes `src/data/regions.json` (subregion and population per id) for the hints. Capitals in `src/data/capitals.ts` are written by hand.
 - `colors`, `features` and `similarityGroup` were tagged by hand for every flag. Correct them in `COUNTRY_ROWS` / `TERRITORY_ROWS`.
 - A fuzzy answer is rejected if it is closer to another country's name, so "Austria" never counts as Australia.

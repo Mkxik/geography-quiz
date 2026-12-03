@@ -27,13 +27,15 @@ export function formatTime(ms: number): string {
 }
 
 export interface BestResult {
+  points: number
   score: number
   total: number
   timeMs: number
   date: string
 }
 
-const BEST_PREFIX = 'gq:best:'
+// v2: records are ranked by points; the v1 records (count only) are ignored.
+const BEST_PREFIX = 'gq:best:v2:'
 
 /** Best result per game configuration. localStorage can throw (private mode), so every access is guarded. */
 export function readBest(key: string): BestResult | null {
@@ -45,14 +47,14 @@ export function readBest(key: string): BestResult | null {
   }
 }
 
-/** Saves the result when it beats the stored one (higher score, then faster). Returns true for a new best. */
+/** Saves the result when it beats the stored one (more points, then faster). Returns true for a new best. */
 export function saveBest(key: string, result: Omit<BestResult, 'date'>): boolean {
   const previous = readBest(key)
   const better =
     !previous ||
-    result.score > previous.score ||
-    (result.score === previous.score && result.timeMs < previous.timeMs)
-  if (!better || result.score === 0) return false
+    result.points > previous.points ||
+    (result.points === previous.points && result.timeMs < previous.timeMs)
+  if (!better || result.points <= 0) return false
   try {
     localStorage.setItem(BEST_PREFIX + key, JSON.stringify({ ...result, date: new Date().toISOString() }))
   } catch {

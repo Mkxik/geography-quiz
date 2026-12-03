@@ -2,8 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlagImage } from '../components/FlagImage'
 import { Button, PageHeader, ProgressBar, Stat } from '../components/ui'
 import { CONTINENTS, flagsData, type Continent, type Country } from '../data/flagsData'
+import { HintBar } from '../components/HintBar'
+import { ScoreStat, ScoreSummary } from '../components/Score'
 import { flash, shake } from '../lib/feedback'
-import { shuffle } from '../lib/random'
+import { sample, shuffle } from '../lib/random'
+import { now, POINTS, speedBonus, streakBonus, useScore } from '../lib/scoring'
+
+const HINT_COST = { narrow: 40, colors: 25 } as const
 
 const CONTINENT_STYLE: Record<Continent, { icon: string; accent: string }> = {
   Africa: { icon: '🌍', accent: 'from-amber-500/25 ring-amber-400/30' },
@@ -43,6 +48,7 @@ export default function ContinentClicker() {
         <ClickerGame
           key={`${continent}-${round}`}
           pool={pools.get(continent)!}
+          bestKey={`clicker:${continent}:${includeTerritories ? 'all' : 'sovereign'}`}
           onRestart={() => setRound((r) => r + 1)}
           onBack={() => setContinent(null)}
         />
@@ -97,10 +103,12 @@ export default function ContinentClicker() {
 
 function ClickerGame({
   pool,
+  bestKey,
   onRestart,
   onBack,
 }: {
   pool: Country[]
+  bestKey: string
   onRestart: () => void
   onBack: () => void
 }) {
@@ -112,10 +120,30 @@ function ClickerGame({
   const [mistakes, setMistakes] = useState(0)
   const [wrong, setWrong] = useState<{ id: string; nonce: number } | null>(null)
   const [hideFound, setHideFound] = useState(false)
+  const [streak, setStreak] = useState(0)
+  const [narrowed, setNarrowed] = useState<Set<string> | null>(null)
+  const [showColors, setShowColors] = useState(false)
   const tileRefs = useRef(new Map<string, HTMLButtonElement>())
+  const shownAt = useRef(0)
+  const startedAt = useRef(0)
+  const score = useScore(1)
 
   const target = queue[index] as Country | undefined
   const total = queue.length
+
+  const [timeMs, setTimeMs] = useState(0)
+
+  useEffect(() => {
+    shownAt.current = now()
+    if (index === 0) startedAt.current = shownAt.current
+  }, [index])
+
+  function advance() {
+    if (index + 1 >= total) setTimeMs(now() - startedAt.current)
+    setNarrowed(null)
+    setShowColors(false)
+    setIndex((i) => i + 1)
+  }
 
   useEffect(() => {
     if (!wrong) return
@@ -127,11 +155,17 @@ function ClickerGame({
     if (!target || found.has(country.id) || skipped.has(country.id)) return
     const el = tileRefs.current.get(country.id) ?? null
     if (country.id === target.id) {
+      const newStreak = streak + 1
+      score.add('pick', POINTS.pick)
+      score.add('speed', speedBonus(now() - shownAt.current, POINTS.pickSpeed))
+      score.add('streak', streakBonus(newStreak))
+      setStreak(newStreak)
       setFound((prev) => new Set(prev).add(country.id))
       setWrong(null)
-      setIndex((i) => i + 1)
+      advance()
       flash(el, 'green')
     } else {
+      score.add('wrong', POINTS.wrongPick)
       setMistakes((m) => m + 1)
       setWrong({ id: country.id, nonce: Date.now() })
       flash(el, 'red')
@@ -142,7 +176,8 @@ function ClickerGame({
   function skip() {
     if (!target) return
     setSkipped((prev) => new Set(prev).add(target.id))
-    setIndex((i) => i + 1)
+    setStreak(0)
+    advance()
     const el = tileRefs.current.get(target.id)
     flash(el ?? null, 'amber')
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -164,6 +199,13 @@ function ClickerGame({
               <div className="text-sm text-slate-400">
                 Found {found.size}/{total} · {mistakes} wrong clicks · {accuracy}% accuracy
               </div>
+              <ScoreSummary
+                board={score}
+                bestKey={bestKey}
+                score={found.size}
+                total={total}
+                timeMs={timeMs}
+              />
             </div>
             <div className="flex gap-2">
               <Button onClick={onBack}>Other continent</Button>
@@ -180,14 +222,47 @@ function ClickerGame({
                 {target.name}
               </div>
               <div className="h-5 text-sm" aria-live="polite">
-                {wrongCountry && (
+                {wrongCountry ? (
                   <span key={wrong!.nonce} className="animate-fade-in text-rose-300">
-                    ✗ That one is {wrongCountry.name}
+                    ✗ That one is {wrongCountry.name} (−{Math.abs(POINTS.wrongPick)})
                   </span>
+                ) : (
+                  showColors && <span className="text-violet-200">🎨 Colors: {target.colors.join(', ')}</span>
                 )}
               </div>
+              <HintBar
+                className="mt-1 !justify-start"
+                hints={[
+                  {
+                    id: 'narrow',
+                    icon: '🎯',
+                    label: 'Narrow to 4',
+                    cost: HINT_COST.narrow,
+                    disabled: !!narrowed,
+                    onUse: () => {
+                      score.add('hint', HINT_COST.narrow)
+                      const open = grid.filter((c) => c.id !== target.id && !found.has(c.id) && !skipped.has(c.id))
+                      const ids = new Set([target.id, ...sample(open, 3).map((c) => c.id)])
+                      setNarrowed(ids)
+                      tileRefs.current.get(target.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                    },
+                  },
+                  {
+                    id: 'colors',
+                    icon: '🎨',
+                    label: 'Flag colors',
+                    cost: HINT_COST.colors,
+                    disabled: showColors || target.colors.length === 0,
+                    onUse: () => {
+                      score.add('hint', HINT_COST.colors)
+                      setShowColors(true)
+                    },
+                  },
+                ]}
+              />
             </div>
             <div className="flex items-center gap-2">
+              <ScoreStat board={score} />
               <Stat label="Found" value={`${found.size}/${total}`} tone="good" />
               <Stat label="Wrong" value={mistakes} tone={mistakes ? 'bad' : 'default'} />
               <Button onClick={skip} className="self-stretch">
@@ -211,6 +286,7 @@ function ClickerGame({
           const isFound = found.has(country.id)
           const isSkipped = skipped.has(country.id)
           const isWrong = wrong?.id === country.id
+          const isNarrowed = narrowed?.has(country.id) && !isFound
           if (hideFound && isFound) return null
           const resolved = isFound || isSkipped || done
           const state = isFound
@@ -219,7 +295,11 @@ function ClickerGame({
               ? 'ring-2 ring-amber-400/70 bg-amber-500/10 opacity-60'
               : isWrong
                 ? 'ring-2 ring-rose-500 bg-rose-500/20'
-                : 'ring-1 ring-white/10 bg-slate-900/60 hover:-translate-y-0.5 hover:bg-slate-800 hover:ring-sky-400/60'
+                : isNarrowed
+                  ? 'ring-2 ring-violet-400 bg-violet-500/15 hover:-translate-y-0.5'
+                  : narrowed
+                    ? 'ring-1 ring-white/5 bg-slate-900/60 opacity-40 hover:opacity-100'
+                    : 'ring-1 ring-white/10 bg-slate-900/60 hover:-translate-y-0.5 hover:bg-slate-800 hover:ring-sky-400/60'
           return (
             <button
               key={country.id}

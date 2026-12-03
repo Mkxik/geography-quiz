@@ -1,4 +1,4 @@
-import { geoArea, geoBounds, geoContains, geoDistance } from 'd3-geo'
+import { geoArea, geoBounds, geoCentroid, geoContains, geoDistance } from 'd3-geo'
 import type { Feature, MultiPolygon, Polygon } from 'geojson'
 
 /** public/geo/world.json, built by scripts/build-geo.mjs from Natural Earth 1:50m. */
@@ -24,6 +24,8 @@ export interface World {
   points: Record<string, [number, number]>
   /** Ids drawn as a dot so they can be found and clicked: tiny shapes and point-only places. */
   dotIds: string[]
+  /** Everything except US states, which sit on top of the United States and are an opt-in layer. */
+  nonStateIds: Set<string>
 }
 
 export const EARTH_RADIUS_KM = 6371
@@ -59,7 +61,8 @@ function buildWorld(file: WorldFile): World {
     const shape = shapeById.get(id)
     return !shape || shape.areaKm2 < DOT_AREA_KM2
   })
-  return { shapes, shapeById, points: file.points, dotIds }
+  const nonStateIds = new Set(shapes.map((s) => s.id).filter((id) => !id.startsWith('us-')))
+  return { shapes, shapeById, points: file.points, dotIds, nonStateIds }
 }
 
 export function hasLocation(world: World, id: string): boolean {
@@ -102,4 +105,27 @@ export function extentDeg(world: World, id: string): number {
   const [[w, s], [e, n]] = shape.bounds
   const width = w <= e ? e - w : 360 - w + e
   return Math.max(0.5, Math.min(120, Math.max(width * Math.cos((((s + n) / 2) * Math.PI) / 180), n - s)))
+}
+
+/** The `n` places closest to `id` (by representative point), from `candidates`. */
+export function nearestIds(world: World, id: string, candidates: string[], n: number): string[] {
+  const origin = world.points[id]
+  if (!origin) return []
+  return candidates
+    .filter((c) => c !== id && world.points[c])
+    .map((c) => ({ c, d: geoDistance(origin, world.points[c]) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, n)
+    .map(({ c }) => c)
+}
+
+/** Centre and zoom that show all of `ids` on the globe. */
+export function framing(world: World, ids: string[]): { center: [number, number]; zoom: number } | null {
+  const pts = ids.map((id) => world.points[id]).filter(Boolean)
+  if (!pts.length) return null
+  const center = geoCentroid({ type: 'MultiPoint', coordinates: pts }) as [number, number]
+  const radius = Math.max(
+    ...ids.filter((id) => world.points[id]).map((id) => (geoDistance(center, world.points[id]) * 180) / Math.PI + extentDeg(world, id) / 2),
+  )
+  return { center, zoom: Math.min(40, Math.max(1, 40 / Math.max(1, radius * 2))) }
 }

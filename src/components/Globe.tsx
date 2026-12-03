@@ -21,9 +21,11 @@ export interface GlobePick {
 
 interface GlobeProps {
   world: World
-  /** Fill colour per id, for highlighting answers. */
+  /** Fill colour per id, for answers and hints. */
   fills?: Map<string, string>
   pins?: GlobePin[]
+  /** Draw (and allow picking) US states on top of the United States. */
+  showStates?: boolean
   onPick?: (pick: GlobePick) => void
   /** When false, clicks only rotate / zoom. */
   pickable?: boolean
@@ -32,16 +34,21 @@ interface GlobeProps {
 }
 
 const MIN_ZOOM = 1
-const MAX_ZOOM = 60
-const DOT_HIT_PX = 9
+const MAX_ZOOM = 80
+const DOT_HIT_PX = 10
 const LAND = '#334155'
 const LAND_HOVER = '#475569'
 const BORDER = '#0f172a'
+const STATE_BORDER = 'rgba(148, 163, 184, 0.45)'
 const DOT = '#cbd5e1'
+/** Coarser adaptive resampling while moving, full detail when the globe comes to rest. */
+const PRECISION_MOVING = 1.5
+const PRECISION_IDLE = 0.35
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
 const graticule = geoGraticule10()
+const isState = (id: string) => id.startsWith('us-')
 
 interface Control {
   label: string
@@ -55,28 +62,39 @@ const CONTROLS: Control[] = [
 ]
 
 /**
- * Orthographic globe on a canvas. Drag to rotate, wheel / pinch / buttons to zoom, click to pick.
- * Small places (see World.dotIds) are drawn as dots so they can be hit at any zoom.
+ * Orthographic globe on a canvas. Drag to rotate (with momentum), wheel / pinch / buttons to zoom
+ * (eased, towards the cursor), click to pick. Small places (World.dotIds) are drawn as dots.
  */
-export function Globe({ world, fills, pins, onPick, pickable = true, ref, className = '' }: GlobeProps) {
+export function Globe({ world, fills, pins, showStates = false, onPick, pickable = true, ref, className = '' }: GlobeProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const view = useRef({ rotate: [-15, -25] as [number, number], zoom: 1 })
   const size = useRef({ w: 0, h: 0, dpr: 1 })
   const hover = useRef<string | null>(null)
-  const anim = useRef<number | null>(null)
   const frame = useRef<number | null>(null)
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const moving = useRef(false)
+  /** Everything that animates: eased zoom, drag momentum, fly-to. One rAF loop drives them all. */
+  const motion = useRef<{
+    zoomTarget: number | null
+    zoomAnchor: { x: number; y: number } | null
+    velocity: [number, number] | null
+    fly: { from: [number, number]; to: [number, number]; fromZoom: number; toZoom: number; start: number; duration: number } | null
+    loop: number | null
+    lastTick: number
+  }>({ zoomTarget: null, zoomAnchor: null, velocity: null, fly: null, loop: null, lastTick: 0 })
+
   // The canvas is drawn imperatively; handlers and draw() read the latest props from here.
-  const props = useRef({ fills, pins, onPick, pickable })
+  const props = useRef({ fills, pins, onPick, pickable, showStates })
   useLayoutEffect(() => {
-    props.current = { fills, pins, onPick, pickable }
+    props.current = { fills, pins, onPick, pickable, showStates }
   })
 
-  function projection(): GeoProjection {
+  function projection(precision = PRECISION_IDLE): GeoProjection {
     const { w, h } = size.current
     return geoOrthographic()
       .clipAngle(90)
-      .precision(0.4)
+      .precision(precision)
       .translate([w / 2, h / 2])
       .scale((Math.min(w, h) / 2 - 4) * view.current.zoom)
       .rotate(view.current.rotate)
@@ -90,6 +108,10 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
     return geoDistance(p, center()) < Math.PI / 2 - 0.01
   }
 
+  function visibleDots(): string[] {
+    return props.current.showStates ? world.dotIds : world.dotIds.filter((id) => !isState(id))
+  }
+
   function draw() {
     frame.current = null
     const canvas = canvasRef.current
@@ -98,9 +120,10 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
     const { w, h, dpr } = size.current
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    const proj = projection()
+    const proj = projection(moving.current ? PRECISION_MOVING : PRECISION_IDLE)
     const path = geoPath(proj, ctx)
-    const { fills: fillMap, pins: pinList } = props.current
+    const { fills: fillMap, pins: pinList, showStates: states } = props.current
+    const special = (id: string) => fillMap?.has(id) || hover.current === id
 
     // Ocean with a soft light from the top left.
     const r = proj.scale()
@@ -119,20 +142,35 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
     ctx.lineWidth = 1
     ctx.stroke()
 
-    for (const shape of world.shapes) {
+    // Plain land in one path / one fill; highlighted shapes on top, one by one.
+    const base = world.shapes.filter((s) => !isState(s.id))
+    const stateShapes = states ? world.shapes.filter((s) => isState(s.id)) : []
+    ctx.beginPath()
+    for (const shape of base) if (!special(shape.id)) path(shape.feature)
+    ctx.fillStyle = LAND
+    ctx.fill()
+    for (const shape of [...base, ...stateShapes]) {
+      if (!special(shape.id)) continue
       ctx.beginPath()
       path(shape.feature)
-      ctx.fillStyle = fillMap?.get(shape.id) ?? (hover.current === shape.id ? LAND_HOVER : LAND)
+      ctx.fillStyle = fillMap?.get(shape.id) ?? LAND_HOVER
       ctx.fill()
     }
     ctx.beginPath()
-    for (const shape of world.shapes) path(shape.feature)
+    for (const shape of base) path(shape.feature)
     ctx.strokeStyle = BORDER
     ctx.lineWidth = 0.6
     ctx.stroke()
+    if (stateShapes.length) {
+      ctx.beginPath()
+      for (const shape of stateShapes) path(shape.feature)
+      ctx.strokeStyle = STATE_BORDER
+      ctx.lineWidth = 0.6
+      ctx.stroke()
+    }
 
-    const dotRadius = clamp(2.5 + view.current.zoom * 0.15, 2.5, 5)
-    for (const id of world.dotIds) {
+    const dotRadius = clamp(2.5 + view.current.zoom * 0.12, 2.5, 5)
+    for (const id of visibleDots()) {
       const p = world.points[id]
       if (!isVisible(p)) continue
       const [x, y] = proj(p)!
@@ -169,13 +207,18 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
     frame.current ??= requestAnimationFrame(draw)
   }
 
-  function stopAnimation() {
-    if (anim.current != null) cancelAnimationFrame(anim.current)
-    anim.current = null
+  /** Marks the globe as moving (coarse drawing) and schedules one crisp redraw once it stops. */
+  function touch() {
+    moving.current = true
+    if (idleTimer.current) clearTimeout(idleTimer.current)
+    idleTimer.current = setTimeout(() => {
+      moving.current = false
+      redraw()
+    }, 140)
   }
 
-  /** Zooms; with an anchor (cursor / pinch centre) the place under it stays under it. */
-  function setZoom(zoom: number, anchor?: { x: number; y: number }) {
+  /** Sets the zoom; with an anchor (cursor / pinch centre) the place under it stays under it. */
+  function applyZoom(zoom: number, anchor: { x: number; y: number } | null) {
     const before = anchor ? projection().invert?.([anchor.x, anchor.y]) : null
     view.current.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
     const after = anchor ? projection().invert?.([anchor.x, anchor.y]) : null
@@ -184,35 +227,89 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
       const [lambda, phi] = view.current.rotate
       view.current.rotate = [lambda + dLon, clamp(phi + (after[1] - before[1]), -89, 89)]
     }
-    redraw()
+  }
+
+  function stopMotion() {
+    const m = motion.current
+    m.zoomTarget = null
+    m.velocity = null
+    m.fly = null
+  }
+
+  function startLoop() {
+    const m = motion.current
+    if (m.loop != null) return
+    m.lastTick = performance.now()
+    const tick = (now: number) => {
+      const dt = Math.min(48, now - m.lastTick)
+      m.lastTick = now
+      let active = false
+
+      if (m.fly) {
+        const f = m.fly
+        const t = Math.min(1, (now - f.start) / f.duration)
+        const e = easeInOut(t)
+        const [lon, lat] = geoInterpolate(f.from, f.to)(e)
+        const zoom = Math.exp(Math.log(f.fromZoom) + (Math.log(f.toZoom) - Math.log(f.fromZoom)) * e)
+        // Pull back a little mid-flight on long hops so the viewer keeps their bearings.
+        const hop = geoDistance(f.from, f.to) / Math.PI
+        view.current.rotate = [-lon, -lat]
+        view.current.zoom = Math.max(MIN_ZOOM, zoom / (1 + hop * Math.sin(Math.PI * e) * Math.min(zoom, 4)))
+        if (t >= 1) m.fly = null
+        else active = true
+      }
+
+      if (m.zoomTarget != null) {
+        const z = view.current.zoom
+        const next = z + (m.zoomTarget - z) * (1 - Math.pow(0.78, dt / 16))
+        applyZoom(next, m.zoomAnchor)
+        if (Math.abs(m.zoomTarget - next) / next < 0.002) {
+          applyZoom(m.zoomTarget, m.zoomAnchor)
+          m.zoomTarget = null
+        } else active = true
+      }
+
+      if (m.velocity) {
+        const [vl, vp] = m.velocity
+        const [lambda, phi] = view.current.rotate
+        view.current.rotate = [lambda + vl * dt, clamp(phi + vp * dt, -89, 89)]
+        const decay = Math.pow(0.93, dt / 16)
+        m.velocity = [vl * decay, vp * decay]
+        if (Math.hypot(vl, vp) * view.current.zoom < 0.002) m.velocity = null
+        else active = true
+      }
+
+      touch()
+      draw()
+      m.loop = active ? requestAnimationFrame(tick) : null
+    }
+    m.loop = requestAnimationFrame(tick)
+  }
+
+  function zoomTo(zoom: number, anchor: { x: number; y: number } | null) {
+    const m = motion.current
+    m.fly = null
+    m.zoomTarget = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
+    m.zoomAnchor = anchor
+    startLoop()
   }
 
   function animateTo(target: [number, number], zoom: number, duration = 1100) {
-    stopAnimation()
-    const from = center()
-    const fromZoom = view.current.zoom
-    const toZoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
-    const interpolate = geoInterpolate(from, target)
-    // Zoom out a little mid-flight on long hops so the viewer keeps their bearings.
-    const hop = geoDistance(from, target) / Math.PI
-    const start = performance.now()
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / duration)
-      const e = easeInOut(t)
-      const [lon, lat] = interpolate(e)
-      const base = Math.exp(Math.log(fromZoom) + (Math.log(toZoom) - Math.log(fromZoom)) * e)
-      view.current.rotate = [-lon, -lat]
-      view.current.zoom = Math.max(MIN_ZOOM, base / (1 + hop * Math.sin(Math.PI * e) * Math.min(base, 4)))
-      draw()
-      anim.current = t < 1 ? requestAnimationFrame(step) : null
+    stopMotion()
+    motion.current.fly = {
+      from: center(),
+      to: target,
+      fromZoom: view.current.zoom,
+      toZoom: clamp(zoom, MIN_ZOOM, MAX_ZOOM),
+      start: performance.now(),
+      duration,
     }
-    anim.current = requestAnimationFrame(step)
+    startLoop()
   }
 
   function control(action: Control['action']) {
-    stopAnimation()
     if (action === 'reset') animateTo(center(), 1, 600)
-    else setZoom(view.current.zoom * (action === 'in' ? 1.6 : 1 / 1.6))
+    else zoomTo((motion.current.zoomTarget ?? view.current.zoom) * (action === 'in' ? 1.8 : 1 / 1.8), null)
   }
 
   useImperativeHandle(ref, () => ({
@@ -227,7 +324,7 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
     if (!lngLat || !isVisible(lngLat)) return null
     let dot: string | null = null
     let dotDist = DOT_HIT_PX
-    for (const id of world.dotIds) {
+    for (const id of visibleDots()) {
       const p = world.points[id]
       if (!isVisible(p)) continue
       const [px, py] = proj(p)!
@@ -237,7 +334,9 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
         dotDist = d
       }
     }
-    return { lngLat, id: dot ?? shapeAt(world, lngLat)?.id ?? null }
+    if (dot) return { lngLat, id: dot }
+    const candidates = props.current.showStates ? undefined : world.nonStateIds
+    return { lngLat, id: shapeAt(world, lngLat, candidates)?.id ?? null }
   }
 
   // Resize with the container; the canvas keeps a device-pixel backing store.
@@ -260,17 +359,20 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
   }, [])
 
   // oxlint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(redraw, [fills, pins, world])
+  useEffect(redraw, [fills, pins, world, showStates])
 
-  // Pointer input: drag rotates, pinch zooms, a click without movement picks.
+  // Pointer input: drag rotates (and keeps spinning a little), pinch zooms, a click without movement picks.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
+    const m = motion.current
     const pointers = new Map<number, { x: number; y: number }>()
     let downAt: { x: number; y: number } | null = null
     let dragged = false
     let pinchDist = 0
     let hoverPending = false
+    /** Recent drag steps for the release velocity: [time, dLambda, dPhi]. */
+    let samples: [number, number, number][] = []
 
     const local = (e: PointerEvent | WheelEvent) => {
       const rect = canvas.getBoundingClientRect()
@@ -285,7 +387,8 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
       }
       const p = local(e)
       pointers.set(e.pointerId, p)
-      stopAnimation()
+      stopMotion()
+      samples = []
       if (pointers.size === 1) {
         downAt = p
         dragged = false
@@ -301,7 +404,7 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
       const prev = pointers.get(e.pointerId)
       if (!prev) {
         // Plain hover: highlight what a click would pick.
-        if (e.pointerType !== 'mouse' || hoverPending) return
+        if (e.pointerType !== 'mouse' || hoverPending || moving.current) return
         hoverPending = true
         requestAnimationFrame(() => {
           hoverPending = false
@@ -318,16 +421,27 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()]
         const dist = Math.hypot(a.x - b.x, a.y - b.y)
-        if (pinchDist > 0) setZoom(view.current.zoom * (dist / pinchDist), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+        if (pinchDist > 0) {
+          applyZoom(view.current.zoom * (dist / pinchDist), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+          touch()
+          redraw()
+        }
         pinchDist = dist
         return
       }
       if (downAt && !dragged && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) dragged = true
       if (!dragged) return
       canvas!.style.cursor = 'grabbing'
+      // Degrees per pixel at the current zoom, so the land follows the pointer.
       const k = 180 / Math.PI / projection().scale()
+      const dl = (p.x - prev.x) * k
+      const dp = -(p.y - prev.y) * k
       const [lambda, phi] = view.current.rotate
-      view.current.rotate = [lambda + (p.x - prev.x) * k, clamp(phi - (p.y - prev.y) * k, -89, 89)]
+      view.current.rotate = [lambda + dl, clamp(phi + dp, -89, 89)]
+      const now = performance.now()
+      samples.push([now, dl, dp])
+      samples = samples.filter(([t]) => now - t < 100)
+      touch()
       redraw()
     }
 
@@ -341,13 +455,32 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
         const pick = hitTest(p.x, p.y)
         if (pick) props.current.onPick?.(pick)
       }
+      // Momentum: keep spinning with the speed of the last ~100 ms of the drag.
+      if (wasSingle && dragged) {
+        const now = performance.now()
+        const recent = samples.filter(([t]) => now - t < 100)
+        if (recent.length >= 2) {
+          const span = Math.max(16, now - recent[0][0])
+          const vl = recent.reduce((s, [, dl]) => s + dl, 0) / span
+          const vp = recent.reduce((s, [, , dp]) => s + dp, 0) / span
+          if (Math.hypot(vl, vp) * view.current.zoom > 0.01) {
+            motion.current.velocity = [vl, vp]
+            startLoop()
+          }
+        }
+      }
       if (pointers.size === 0) downAt = null
     }
 
     function onWheel(e: WheelEvent) {
       e.preventDefault()
-      stopAnimation()
-      setZoom(view.current.zoom * Math.exp(-e.deltaY * 0.0015), local(e))
+      motion.current.velocity = null
+      motion.current.fly = null
+      // Pixel deltas from mice and trackpads, line deltas from some mice; ctrl+wheel is a trackpad pinch.
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+      const k = e.ctrlKey ? 0.012 : 0.0025
+      const current = motion.current.zoomTarget ?? view.current.zoom
+      zoomTo(current * Math.exp(-clamp(dy, -120, 120) * k), local(e))
     }
 
     function onLeave() {
@@ -370,7 +503,11 @@ export function Globe({ world, fills, pins, onPick, pickable = true, ref, classN
       canvas.removeEventListener('pointercancel', onUp)
       canvas.removeEventListener('pointerleave', onLeave)
       canvas.removeEventListener('wheel', onWheel)
-      stopAnimation()
+      stopMotion()
+      if (m.loop != null) cancelAnimationFrame(m.loop)
+      m.loop = null
+      const idle = idleTimer.current
+      if (idle) clearTimeout(idle)
     }
     // The handlers only read refs; re-attach them only for a new world.
     // oxlint-disable-next-line react-hooks/exhaustive-deps

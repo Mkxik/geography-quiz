@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlagImage } from '../components/FlagImage'
+import { HintBar } from '../components/HintBar'
+import { ScoreStat, ScoreSummary } from '../components/Score'
 import { Button, PageHeader, ProgressBar, Stat } from '../components/ui'
 import { flagsData, type Country, type SimilarityGroup } from '../data/flagsData'
 import { flash, preload, shake } from '../lib/feedback'
 import { buildGroups } from '../lib/groups'
 import { sample, shuffle } from '../lib/random'
+import { now, POINTS, speedBonus, streakBonus, useScore } from '../lib/scoring'
+
+const FIFTY_FIFTY_COST = 40
 
 const MAX_OPTIONS = 6
 const ROUND_SIZES = [10, 25, 50] as const
@@ -66,6 +71,7 @@ export default function Doppelgangers() {
         key={`${length}-${includeTerritories}-${round}`}
         pool={pool}
         length={length}
+        bestKey={`doppelgangers:${length}:${includeTerritories ? 'all' : 'sovereign'}`}
         onRestart={() => setRound((r) => r + 1)}
       />
     </div>
@@ -80,31 +86,41 @@ interface Mistake {
 function DoppelgangerGame({
   pool,
   length,
+  bestKey,
   onRestart,
 }: {
   pool: Country[]
   length: number | 'all'
+  bestKey: string
   onRestart: () => void
 }) {
   const [rounds] = useState(() => buildRounds(pool, length))
   const [index, setIndex] = useState(0)
-  const [score, setScore] = useState(0)
+  const [correctCount, setScore] = useState(0)
   const [streak, setStreak] = useState(0)
   const [bestStreak, setBestStreak] = useState(0)
   const [picked, setPicked] = useState<string | null>(null)
   const [mistakes, setMistakes] = useState<Mistake[]>([])
+  const [removed, setRemoved] = useState<Set<string>>(() => new Set())
+  const [timeMs, setTimeMs] = useState(0)
   const tileRefs = useRef(new Map<string, HTMLButtonElement>())
   const nextRef = useRef<HTMLButtonElement>(null)
+  const shownAt = useRef(0)
+  const startedAt = useRef(0)
+  const score = useScore(1)
 
   const current = rounds[index] as Round | undefined
   const answeredCorrectly = picked !== null && picked === current?.target.id
 
   useEffect(() => {
     rounds[index + 1]?.options.forEach((o) => preload(o.flagUrl))
+    shownAt.current = now()
+    if (index === 0) startedAt.current = shownAt.current
   }, [index, rounds])
 
   const next = () => {
     setPicked(null)
+    setRemoved(new Set())
     setIndex((i) => i + 1)
   }
 
@@ -123,15 +139,20 @@ function DoppelgangerGame({
   function choose(option: Country) {
     if (!current || picked) return
     setPicked(option.id)
+    if (index === rounds.length - 1) setTimeMs(now() - startedAt.current)
     const el = tileRefs.current.get(option.id) ?? null
     if (option.id === current.target.id) {
       setScore((s) => s + 1)
       const newStreak = streak + 1
+      score.add('pick', POINTS.pick)
+      score.add('speed', speedBonus(now() - shownAt.current, POINTS.pickSpeed))
+      score.add('streak', streakBonus(newStreak))
       setStreak(newStreak)
       setBestStreak((b) => Math.max(b, newStreak))
       flash(el, 'green')
     } else {
       setStreak(0)
+      score.add('wrong', POINTS.wrongPick)
       setMistakes((m) => [...m, { target: current.target, picked: option }])
       flash(el, 'red')
       shake(el)
@@ -140,7 +161,18 @@ function DoppelgangerGame({
   }
 
   if (!current) {
-    return <Summary score={score} total={rounds.length} bestStreak={bestStreak} mistakes={mistakes} onRestart={onRestart} />
+    return (
+      <Summary
+        score={score}
+        correct={correctCount}
+        total={rounds.length}
+        bestStreak={bestStreak}
+        mistakes={mistakes}
+        bestKey={bestKey}
+        timeMs={timeMs}
+        onRestart={onRestart}
+      />
+    )
   }
 
   const cols =
@@ -152,8 +184,9 @@ function DoppelgangerGame({
 
   return (
     <div className="mx-auto max-w-4xl">
-      <div className="mb-4 grid grid-cols-3 gap-2 sm:max-w-md">
-        <Stat label="Score" value={`${score}/${rounds.length}`} tone="good" />
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:max-w-2xl sm:grid-cols-4">
+        <ScoreStat board={score} />
+        <Stat label="Correct" value={`${correctCount}/${rounds.length}`} tone="good" />
         <Stat label="Streak" value={`🔥 ${streak}`} />
         <Stat label="Best" value={bestStreak} />
       </div>
@@ -170,6 +203,7 @@ function DoppelgangerGame({
 
       <div key={index} className={`mx-auto mt-8 grid max-w-3xl animate-fade-in gap-3 sm:gap-4 ${cols}`}>
         {current.options.map((option) => {
+          if (removed.has(option.id)) return null
           const isTarget = option.id === current.target.id
           const isPicked = option.id === picked
           const state =
@@ -205,6 +239,26 @@ function DoppelgangerGame({
         })}
       </div>
 
+      {picked === null && current.options.length > 2 && (
+        <HintBar
+          className="mt-6"
+          hints={[
+            {
+              id: 'fifty',
+              icon: '✂️',
+              label: '50 / 50',
+              cost: FIFTY_FIFTY_COST,
+              disabled: removed.size > 0,
+              onUse: () => {
+                score.add('hint', FIFTY_FIFTY_COST)
+                const wrongOnes = current.options.filter((o) => o.id !== current.target.id)
+                setRemoved(new Set(sample(wrongOnes, Math.max(1, Math.floor(wrongOnes.length / 2))).map((o) => o.id)))
+              },
+            },
+          ]}
+        />
+      )}
+
       <div className="mt-8 flex h-12 items-center justify-center">
         {picked !== null && !answeredCorrectly && (
           <Button ref={nextRef} variant="primary" onClick={next} className="animate-pop">
@@ -219,28 +273,35 @@ function DoppelgangerGame({
 
 function Summary({
   score,
+  correct,
   total,
   bestStreak,
   mistakes,
+  bestKey,
+  timeMs,
   onRestart,
 }: {
-  score: number
+  score: ReturnType<typeof useScore>
+  correct: number
   total: number
   bestStreak: number
   mistakes: Mistake[]
+  bestKey: string
+  timeMs: number
   onRestart: () => void
 }) {
-  const pct = total ? Math.round((score / total) * 100) : 0
+  const pct = total ? Math.round((correct / total) * 100) : 0
   return (
     <div className="mx-auto max-w-3xl animate-pop">
       <div className="rounded-3xl bg-slate-900/60 p-8 text-center ring-1 ring-white/10">
         <div className="text-6xl">{pct === 100 ? '🏆' : pct >= 70 ? '🎯' : '👀'}</div>
-        <h2 className="mt-4 text-3xl font-bold text-white">
-          {score}/{total}
+        <h2 className="mt-4 text-2xl font-bold text-white">
+          {correct}/{total} correct
         </h2>
         <p className="text-slate-400">
           {pct}% correct · best streak {bestStreak}
         </p>
+        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={timeMs} />
         <Button variant="primary" className="mt-6" onClick={onRestart}>
           New set
         </Button>

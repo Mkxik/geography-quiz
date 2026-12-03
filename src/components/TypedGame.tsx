@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Country } from '../data/flagsData'
-import { describe } from '../lib/describe'
 import { useGameClock } from '../hooks/useGameClock'
+import { describe } from '../lib/describe'
 import { flash, preload, shake } from '../lib/feedback'
-import { matchCountry } from '../lib/matching'
 import { sample, shuffle } from '../lib/random'
-import { formatTime, readBest, saveBest, timeBudgetMs, type BestResult, type TimeLevel } from '../lib/timing'
+import { multiplierFor, POINTS, speedBonus, streakBonus, useScore } from '../lib/scoring'
+import { formatTime, timeBudgetMs, type TimeLevel } from '../lib/timing'
 import { ClockStat } from './ClockStat'
 import { FlagImage } from './FlagImage'
+import { NameAnswer, type NameResult } from './NameAnswer'
+import { ScoreStat, ScoreSummary } from './Score'
 import { Button, ProgressBar, Stat } from './ui'
 
-type Reveal = { kind: 'correct' | 'fuzzy' | 'skipped'; typed: string }
+type Reveal = { kind: NameResult | 'skipped'; typed: string; points: number }
 
-const REVEAL_MS: Record<Reveal['kind'], number> = { correct: 650, fuzzy: 1200, skipped: 1600 }
+const REVEAL_MS: Record<Reveal['kind'], number> = { exact: 700, speed: 600, fuzzy: 1200, skipped: 1600 }
 
 /**
  * Type-the-name round: the whole pool (Classic) or `count` random flags from it (Random).
@@ -21,32 +23,48 @@ const REVEAL_MS: Record<Reveal['kind'], number> = { correct: 650, fuzzy: 1200, s
  */
 export function TypedGame({
   pool,
+  universe,
   count,
   level,
+  speedTyping,
   bestKey,
   onRestart,
 }: {
   pool: Country[]
+  /** Every place an answer could be (for speed typing and the 4-choices hint). */
+  universe: Country[]
   count?: number
   level: TimeLevel
+  speedTyping: boolean
   bestKey: string
   onRestart: () => void
 }) {
   const [queue] = useState(() => (count ? sample(pool, count) : shuffle(pool)))
   const [index, setIndex] = useState(0)
-  const [score, setScore] = useState(0)
+  const [correct, setCorrect] = useState(0)
+  const [streak, setStreak] = useState(0)
   const [missed, setMissed] = useState<Country[]>([])
-  const [input, setInput] = useState('')
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [timeUp, setTimeUp] = useState(false)
   const cardRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const score = useScore(multiplierFor(level, speedTyping))
+  const addScore = score.add
 
   const total = queue.length
   const finished = index >= total || timeUp
   const current = finished ? undefined : queue[index]
   const budget = timeBudgetMs(level, total)
   const { elapsed, remaining } = useGameClock({ running: !finished, budgetMs: budget, onTimeUp: () => setTimeUp(true) })
+
+  // When the current flag appeared, on the round clock.
+  const shownAt = useRef(0)
+  const clock = useRef({ elapsed, remaining })
+  useEffect(() => {
+    clock.current = { elapsed, remaining }
+  })
+  useEffect(() => {
+    shownAt.current = clock.current.elapsed
+  }, [index])
 
   useEffect(() => {
     preload(queue[index + 1]?.flagUrl)
@@ -57,43 +75,39 @@ export function TypedGame({
     if (!reveal) return
     const timer = setTimeout(() => {
       setReveal(null)
-      setInput('')
+      if (index + 1 >= total && clock.current.remaining != null) {
+        addScore('timeBonus', Math.floor(clock.current.remaining / 1000) * POINTS.timeBonusPerSecond)
+      }
       setIndex((i) => i + 1)
     }, REVEAL_MS[reveal.kind])
     return () => clearTimeout(timer)
-  }, [reveal])
+  }, [reveal, index, total, addScore])
 
-  useEffect(() => {
-    if (!reveal) inputRef.current?.focus()
-  }, [reveal, index])
-
-  function accept(kind: 'correct' | 'fuzzy', typed: string) {
-    setScore((s) => s + 1)
-    setReveal({ kind, typed })
+  function handleCorrect(kind: NameResult, typed: string) {
+    if (reveal) return
+    const ms = clock.current.elapsed - shownAt.current
+    const newStreak = streak + 1
+    let points = score.add('name', POINTS.name)
+    points += score.add('speed', speedBonus(ms, POINTS.nameSpeed))
+    points += score.add('streak', streakBonus(newStreak))
+    if (kind === 'fuzzy') points += score.add('typo', POINTS.typo)
+    setStreak(newStreak)
+    setCorrect((c) => c + 1)
+    setReveal({ kind, typed, points })
     flash(cardRef.current, 'green')
   }
 
-  function handleChange(value: string) {
-    setInput(value)
-    if (!reveal && current && matchCountry(value, current) === 'exact') accept('correct', value)
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault()
-    if (reveal || !current || !input.trim()) return
-    const result = matchCountry(input, current)
-    if (result === 'none') {
-      flash(cardRef.current, 'red')
-      shake(cardRef.current)
-      return
-    }
-    accept(result === 'exact' ? 'correct' : 'fuzzy', input)
+  function handleWrong() {
+    score.add('wrong', POINTS.wrongName)
+    flash(cardRef.current, 'red')
+    shake(cardRef.current)
   }
 
   function skip() {
     if (reveal || !current) return
+    setStreak(0)
     setMissed((m) => [...m, current])
-    setReveal({ kind: 'skipped', typed: input })
+    setReveal({ kind: 'skipped', typed: '', points: 0 })
     flash(cardRef.current, 'amber')
   }
 
@@ -103,6 +117,7 @@ export function TypedGame({
     return (
       <TypedSummary
         score={score}
+        correct={correct}
         total={total}
         missed={missed}
         unanswered={timeUp ? queue.slice(answered) : []}
@@ -126,9 +141,9 @@ export function TypedGame({
   return (
     <div className="mx-auto max-w-2xl">
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Score" value={`${score}/${total}`} tone="good" />
+        <ScoreStat board={score} />
         <Stat label="Flag" value={`${Math.min(index + 1, total)}/${total}`} />
-        <Stat label="Skipped" value={missed.length} tone={missed.length ? 'bad' : 'default'} />
+        <Stat label="Streak" value={`🔥 ${streak}`} />
         <ClockStat elapsed={elapsed} remaining={remaining} />
       </div>
       <ProgressBar value={index} max={total} />
@@ -136,48 +151,33 @@ export function TypedGame({
       <div ref={cardRef} className={`mt-6 rounded-3xl p-6 ring-1 transition-colors duration-300 sm:p-10 ${revealTone}`}>
         <FlagImage key={current.id} src={current.flagUrl} eager className="mx-auto aspect-[3/2] w-full max-w-md" />
 
-        <div className="mt-6 h-14 text-center" aria-live="polite">
+        <div className="mt-6 h-16 text-center" aria-live="polite">
           {reveal && (
             <div className="animate-pop">
               <div className={`text-2xl font-bold ${reveal.kind === 'skipped' ? 'text-amber-300' : 'text-emerald-300'}`}>
                 {reveal.kind === 'skipped' ? '↷ ' : '✓ '}
                 {current.name}
+                {reveal.points !== 0 && <span className="ml-2 text-base text-amber-300">+{reveal.points}</span>}
               </div>
               {subtitle && <div className="text-xs text-slate-400">{subtitle}</div>}
               {reveal.kind === 'fuzzy' && (
-                <div className="text-xs text-slate-400">Accepted “{reveal.typed}” as a close match</div>
+                <div className="text-xs text-slate-400">Accepted “{reveal.typed}” as a close match (typo −15)</div>
               )}
             </div>
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-2 flex flex-col gap-3 sm:flex-row">
-          <input
-            ref={inputRef}
-            value={input}
-            onChange={(e) => handleChange(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && skip()}
-            disabled={!!reveal}
-            placeholder="Type the name…"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-label="Name"
-            className="min-w-0 flex-1 rounded-xl bg-slate-950/80 px-4 py-3 text-lg text-white ring-1 ring-white/10 outline-none transition-shadow placeholder:text-slate-500 focus:ring-2 focus:ring-sky-400 disabled:opacity-60"
-          />
-          <div className="flex gap-2">
-            <Button type="submit" variant="primary" disabled={!!reveal || !input.trim()} className="flex-1 sm:flex-none">
-              Guess
-            </Button>
-            <Button type="button" onClick={skip} disabled={!!reveal} className="flex-1 sm:flex-none">
-              Skip
-            </Button>
-          </div>
-        </form>
-        <p className="mt-3 text-center text-xs text-slate-500">
-          Exact names are accepted as you type · <kbd className="font-mono">Enter</kbd> checks close spellings ·{' '}
-          <kbd className="font-mono">Esc</kbd> skips
-        </p>
+        <NameAnswer
+          key={`answer-${current.id}`}
+          target={current}
+          universe={universe}
+          speedTyping={speedTyping}
+          disabled={!!reveal}
+          onCorrect={handleCorrect}
+          onWrong={handleWrong}
+          onGiveUp={skip}
+          onHint={(cost) => score.add('hint', cost)}
+        />
       </div>
     </div>
   )
@@ -185,6 +185,7 @@ export function TypedGame({
 
 function TypedSummary({
   score,
+  correct,
   total,
   missed,
   unanswered,
@@ -193,7 +194,8 @@ function TypedSummary({
   bestKey,
   onRestart,
 }: {
-  score: number
+  score: ReturnType<typeof useScore>
+  correct: number
   total: number
   missed: Country[]
   unanswered: Country[]
@@ -202,12 +204,7 @@ function TypedSummary({
   bestKey: string
   onRestart: () => void
 }) {
-  // Read the previous best and save the new one exactly once, when the summary mounts.
-  const [{ previous, isNewBest }] = useState<{ previous: BestResult | null; isNewBest: boolean }>(() => {
-    const previous = readBest(bestKey)
-    return { previous, isNewBest: saveBest(bestKey, { score, total, timeMs: elapsed }) }
-  })
-  const pct = total ? Math.round((score / total) * 100) : 0
+  const pct = total ? Math.round((correct / total) * 100) : 0
   const review = [...missed, ...unanswered]
 
   return (
@@ -215,29 +212,17 @@ function TypedSummary({
       <div className="rounded-3xl bg-slate-900/60 p-8 ring-1 ring-white/10">
         <div className="text-6xl">{timeUp ? '⏰' : pct === 100 ? '🏆' : pct >= 70 ? '🎉' : '🧭'}</div>
         {timeUp && <p className="mt-2 font-semibold text-rose-300">Time is up!</p>}
-        <h2 className="mt-4 text-3xl font-bold text-white">
-          {score}/{total}
+        <h2 className="mt-4 text-2xl font-bold text-white">
+          {correct}/{total} correct
         </h2>
         <p className="text-slate-400">
-          {pct}% correct · {formatTime(elapsed)}
-          {score > 0 && ` · ${(elapsed / 1000 / Math.max(1, score + missed.length)).toFixed(1)} s per flag`}
+          {pct}% · {formatTime(elapsed)}
+          {correct > 0 && ` · ${(elapsed / 1000 / Math.max(1, correct + missed.length)).toFixed(1)} s per flag`}
         </p>
-        {isNewBest ? (
-          <p className="mt-3 inline-block rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-400/40">
-            ★ New personal best
-          </p>
-        ) : (
-          previous && (
-            <p className="mt-3 text-sm text-slate-400">
-              Best: {previous.score}/{previous.total} in {formatTime(previous.timeMs)}
-            </p>
-          )
-        )}
-        <div>
-          <Button variant="primary" className="mt-6" onClick={onRestart}>
-            Play again
-          </Button>
-        </div>
+        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={elapsed} />
+        <Button variant="primary" className="mt-6" onClick={onRestart}>
+          Play again
+        </Button>
       </div>
       {review.length > 0 && (
         <div className="mt-8 text-left">

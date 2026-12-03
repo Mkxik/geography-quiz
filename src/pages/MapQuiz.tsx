@@ -1,18 +1,24 @@
 import { geoContains } from 'd3-geo'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ClockStat } from '../components/ClockStat'
 import { FlagImage } from '../components/FlagImage'
 import { Globe, type GlobeHandle, type GlobePick, type GlobePin } from '../components/Globe'
+import { HintBar, type Hint } from '../components/HintBar'
+import { KindToggles } from '../components/KindToggles'
+import { NameAnswer, type NameResult } from '../components/NameAnswer'
+import { ScoreStat, ScoreSummary } from '../components/Score'
 import { TimeLevelSelect } from '../components/TimeLevelSelect'
 import { Button, PageHeader, ProgressBar, Select, Stat, Toggle } from '../components/ui'
-import { flagsData, type Country } from '../data/flagsData'
+import { allFlags, type Country } from '../data/flagsData'
+import { kindKey, type KindSet } from '../lib/kinds'
 import { useGameClock } from '../hooks/useGameClock'
 import { describe } from '../lib/describe'
+import { capitalOf, formatPopulation, populationOf, regionOf } from '../lib/facts'
 import { flash, preload, shake } from '../lib/feedback'
-import { matchCountry } from '../lib/matching'
 import { sample } from '../lib/random'
-import { formatTime, readBest, saveBest, timeBudgetMs, type BestResult, type TimeLevel } from '../lib/timing'
-import { distanceKm, extentDeg, hasLocation, loadWorld, toleranceKm, type World } from '../lib/world'
+import { multiplierFor, POINTS, proximityPoints, speedBonus, streakBonus, useScore } from '../lib/scoring'
+import { formatTime, timeBudgetMs, type TimeLevel } from '../lib/timing'
+import { distanceKm, framing, hasLocation, loadWorld, nearestIds, toleranceKm, type World } from '../lib/world'
 
 type Mode = 'flag' | 'flag-name' | 'name'
 
@@ -25,18 +31,21 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
 /** Clicking on a globe is slower than typing, so the time levels get stretched per mode. */
 const TIME_FACTOR: Record<Mode, number> = { flag: 1.5, 'flag-name': 2.5, name: 1.2 }
 const COUNT_OPTIONS = [10, 20, 30, 50].map((n) => ({ value: String(n), label: `${n} places` }))
+const MAP_HINT_COST = { region: 30, nearby: 50, facts: 20, flag: 30 } as const
 
 const GREEN = '#22c55e'
 const RED = '#ef4444'
 const AMBER = '#f59e0b'
+const HINT_REGION = 'rgba(139, 92, 246, 0.45)'
+const HINT_NEARBY = 'rgba(167, 139, 250, 0.9)'
 
 export default function MapQuiz() {
   const [world, setWorld] = useState<World | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('flag')
   const [count, setCount] = useState('10')
-  const [countries, setCountries] = useState(true)
-  const [territories, setTerritories] = useState(false)
+  const [kinds, setKinds] = useState<KindSet>({ country: true, territory: false, 'us-state': false })
+  const [speedTyping, setSpeedTyping] = useState(false)
   const [level, setLevel] = useState<TimeLevel>('relaxed')
   const [round, setRound] = useState(0)
 
@@ -45,26 +54,23 @@ export default function MapQuiz() {
   }, [])
 
   const pool = useMemo(
-    () =>
-      world
-        ? flagsData.filter((c) => (c.kind === 'country' ? countries : territories) && hasLocation(world, c.id))
-        : [],
-    [world, countries, territories],
+    () => (world ? allFlags.filter((c) => kinds[c.kind] && hasLocation(world, c.id)) : []),
+    [world, kinds],
   )
   const n = Math.min(Number(count), pool.length)
-  const poolKey = `${countries ? 'c' : ''}${territories ? 't' : ''}`
+  const poolKey = kindKey(kinds)
 
   return (
     <div className="animate-fade-in">
       <PageHeader title="Map Quiz" subtitle={MODES.find((m) => m.value === mode)!.hint}>
         <Select value={mode} onChange={setMode} options={MODES} label="Mode" />
         <Select value={count} onChange={setCount} options={COUNT_OPTIONS} label="Number of places" />
-        <Toggle checked={countries} onChange={setCountries}>
-          Countries
-        </Toggle>
-        <Toggle checked={territories} onChange={setTerritories}>
-          Territories
-        </Toggle>
+        <KindToggles value={kinds} onChange={setKinds} />
+        {mode === 'flag-name' && (
+          <Toggle checked={speedTyping} onChange={setSpeedTyping}>
+            ⚡ Speed typing
+          </Toggle>
+        )}
         <TimeLevelSelect value={level} onChange={setLevel} />
       </PageHeader>
       {error ? (
@@ -74,16 +80,18 @@ export default function MapQuiz() {
           <span className="animate-pulse">Loading the globe…</span>
         </div>
       ) : n === 0 ? (
-        <p className="text-center text-slate-400">Pick countries, territories or both.</p>
+        <p className="text-center text-slate-400">Pick countries, territories, US states or any mix.</p>
       ) : (
         <MapGame
-          key={`${mode}-${poolKey}-${n}-${level}-${round}`}
+          key={`${mode}-${poolKey}-${n}-${speedTyping}-${level}-${round}`}
           world={world}
           pool={pool}
           count={n}
           mode={mode}
           level={level}
-          bestKey={`map:${mode}:${poolKey}:${n}:${level}`}
+          speedTyping={mode === 'flag-name' && speedTyping}
+          showStates={kinds['us-state']}
+          bestKey={`map:${mode}:${poolKey}:${n}:${mode === 'flag-name' && speedTyping ? 'speed' : 'type'}:${level}`}
           onRestart={() => setRound((r) => r + 1)}
         />
       )}
@@ -97,6 +105,7 @@ interface Answer {
   /** null when the player gave up without clicking. */
   distance: number | null
   nameCorrect: boolean | null
+  points: number
 }
 
 type Phase = 'name' | 'map' | 'result'
@@ -107,6 +116,8 @@ function MapGame({
   count,
   mode,
   level,
+  speedTyping,
+  showStates,
   bestKey,
   onRestart,
 }: {
@@ -115,6 +126,8 @@ function MapGame({
   count: number
   mode: Mode
   level: TimeLevel
+  speedTyping: boolean
+  showStates: boolean
   bestKey: string
   onRestart: () => void
 }) {
@@ -123,12 +136,23 @@ function MapGame({
   const [phase, setPhase] = useState<Phase>(mode === 'flag-name' ? 'name' : 'map')
   const [answers, setAnswers] = useState<Answer[]>([])
   const [nameResult, setNameResult] = useState<boolean | null>(null)
-  const [input, setInput] = useState('')
   const [pick, setPick] = useState<GlobePick | null>(null)
+  const [streak, setStreak] = useState(0)
   const [timeUp, setTimeUp] = useState(false)
+  // Map hints used for the current place.
+  const [regionHint, setRegionHint] = useState(false)
+  const [nearbyHint, setNearbyHint] = useState<string[] | null>(null)
+  const [factsHint, setFactsHint] = useState(false)
+  const [flagHint, setFlagHint] = useState(false)
+  const questionPoints = useRef(0)
   const globe = useRef<GlobeHandle>(null)
   const cardRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const score = useScore(multiplierFor(level, speedTyping))
+  const add = (kind: Parameters<typeof score.add>[0], base: number) => {
+    const p = score.add(kind, base)
+    questionPoints.current += p
+    return p
+  }
 
   const total = queue.length
   const finished = index >= total || timeUp
@@ -141,26 +165,40 @@ function MapGame({
   })
   const last = phase === 'result' ? answers[answers.length - 1] : null
 
+  // Start of the current phase on the round clock, for the speed bonuses.
+  const phaseStart = useRef(0)
+  const clock = useRef({ elapsed, remaining })
+  useEffect(() => {
+    clock.current = { elapsed, remaining }
+  })
+  useEffect(() => {
+    phaseStart.current = clock.current.elapsed
+  }, [index, phase])
+  const sinceStart = () => clock.current.elapsed - phaseStart.current
+
   useEffect(() => {
     preload(queue[index + 1]?.flagUrl)
   }, [index, queue])
 
-  useEffect(() => {
-    if (phase === 'name') inputRef.current?.focus()
-  }, [phase, index])
-
   function goNext() {
+    if (index + 1 >= total && clock.current.remaining != null) {
+      score.add('timeBonus', Math.floor(clock.current.remaining / 1000) * POINTS.timeBonusPerSecond)
+    }
     setIndex((i) => i + 1)
     setPhase(mode === 'flag-name' ? 'name' : 'map')
     setNameResult(null)
-    setInput('')
     setPick(null)
+    setRegionHint(false)
+    setNearbyHint(null)
+    setFactsHint(false)
+    setFlagHint(false)
+    questionPoints.current = 0
   }
 
   // Correct answers move on by themselves; misses wait so the player can look at the right place.
   useEffect(() => {
     if (phase !== 'result' || !last?.mapCorrect) return
-    const timer = setTimeout(goNext, 1300)
+    const timer = setTimeout(goNext, 1400)
     return () => clearTimeout(timer)
   })
 
@@ -176,37 +214,53 @@ function MapGame({
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  function acceptName(correct: boolean) {
-    setNameResult(correct)
+  function nameCorrect(kind: NameResult) {
+    add('name', POINTS.name)
+    add('speed', speedBonus(sinceStart(), POINTS.nameSpeed))
+    if (kind === 'fuzzy') add('typo', POINTS.typo)
+    setNameResult(true)
     setPhase('map')
-    flash(cardRef.current, correct ? 'green' : 'amber')
+    flash(cardRef.current, 'green')
   }
 
-  function handleNameChange(value: string) {
-    setInput(value)
-    if (phase === 'name' && matchCountry(value, target) === 'exact') acceptName(true)
+  function nameWrong() {
+    add('wrong', POINTS.wrongName)
+    flash(cardRef.current, 'red')
+    shake(cardRef.current)
   }
 
-  function handleNameSubmit(e: FormEvent) {
-    e.preventDefault()
-    if (phase !== 'name' || !input.trim()) return
-    if (matchCountry(input, target) === 'none') {
-      flash(cardRef.current, 'red')
-      shake(cardRef.current)
-      return
-    }
-    acceptName(true)
+  function nameGiveUp() {
+    setNameResult(false)
+    setPhase('map')
+    flash(cardRef.current, 'amber')
   }
 
   function reveal(mapCorrect: boolean, distance: number | null) {
-    setAnswers((a) => [...a, { country: target, mapCorrect, distance, nameCorrect: mode === 'flag-name' ? nameResult : null }])
-    setPhase('result')
-    const point = world.points[target.id]
-    if (mapCorrect) flash(cardRef.current, 'green')
-    else {
+    if (mapCorrect) {
+      const newStreak = streak + 1
+      add('location', POINTS.location)
+      add('speed', speedBonus(sinceStart(), POINTS.locationSpeed))
+      add('streak', streakBonus(newStreak))
+      setStreak(newStreak)
+      flash(cardRef.current, 'green')
+    } else {
+      if (distance != null) add('proximity', proximityPoints(distance))
+      setStreak(0)
       flash(cardRef.current, 'red')
-      if (point) globe.current?.flyTo(point, Math.min(40, Math.max(1.2, 45 / extentDeg(world, target.id))))
+      const view = framing(world, [target.id])
+      if (view) globe.current?.flyTo(view.center, view.zoom)
     }
+    setAnswers((a) => [
+      ...a,
+      {
+        country: target,
+        mapCorrect,
+        distance,
+        nameCorrect: mode === 'flag-name' ? nameResult : null,
+        points: questionPoints.current,
+      },
+    ])
+    setPhase('result')
   }
 
   function handlePick(p: GlobePick) {
@@ -222,13 +276,84 @@ function MapGame({
     reveal(correct, correct ? 0 : Math.round(distance))
   }
 
+  // Ids a hint may point at: places of the selected kinds, not only those in this round.
+  const candidateIds = useMemo(() => pool.map((c) => c.id), [pool])
+  const regionIds = useMemo(
+    () => (regionHint ? pool.filter((c) => regionOf(c) === regionOf(target)).map((c) => c.id) : []),
+    [regionHint, pool, target],
+  )
+
+  function buyHint(kind: keyof typeof MAP_HINT_COST, apply: () => void) {
+    add('hint', MAP_HINT_COST[kind])
+    apply()
+  }
+
+  const mapHints: Hint[] =
+    phase === 'map'
+      ? [
+          {
+            id: 'region',
+            icon: '🗺',
+            label: 'Show region',
+            cost: MAP_HINT_COST.region,
+            disabled: regionHint,
+            onUse: () =>
+              buyHint('region', () => {
+                setRegionHint(true)
+                const ids = pool.filter((c) => regionOf(c) === regionOf(target)).map((c) => c.id)
+                const view = framing(world, ids)
+                if (view) globe.current?.flyTo(view.center, view.zoom)
+              }),
+          },
+          {
+            id: 'nearby',
+            icon: '🎯',
+            label: '3 places',
+            cost: MAP_HINT_COST.nearby,
+            disabled: !!nearbyHint,
+            onUse: () =>
+              buyHint('nearby', () => {
+                const ids = [target.id, ...nearestIds(world, target.id, candidateIds, 2)]
+                setNearbyHint(ids)
+                const view = framing(world, ids)
+                if (view) globe.current?.flyTo(view.center, Math.min(view.zoom, 25))
+              }),
+          },
+          {
+            id: 'facts',
+            icon: '💡',
+            label: 'Facts',
+            cost: MAP_HINT_COST.facts,
+            disabled: factsHint,
+            onUse: () => buyHint('facts', () => setFactsHint(true)),
+          },
+          ...(mode === 'name'
+            ? [
+                {
+                  id: 'flag',
+                  icon: '🏳️',
+                  label: 'Show flag',
+                  cost: MAP_HINT_COST.flag,
+                  disabled: flagHint,
+                  onUse: () => buyHint('flag', () => setFlagHint(true)),
+                },
+              ]
+            : []),
+        ]
+      : []
+
   const fills = useMemo(() => {
     const map = new Map<string, string>()
-    if (phase !== 'result' || !last) return map
-    if (!last.mapCorrect && pick?.id && pick.id !== target.id) map.set(pick.id, RED)
-    map.set(target.id, last.mapCorrect ? GREEN : AMBER)
+    if (phase === 'map') {
+      for (const id of regionIds) map.set(id, HINT_REGION)
+      for (const id of nearbyHint ?? []) map.set(id, HINT_NEARBY)
+    }
+    if (phase === 'result' && last) {
+      if (!last.mapCorrect && pick?.id && pick.id !== target.id) map.set(pick.id, RED)
+      map.set(target.id, last.mapCorrect ? GREEN : AMBER)
+    }
     return map
-  }, [phase, last, pick, target])
+  }, [phase, last, pick, target, regionIds, nearbyHint])
 
   const pins = useMemo<GlobePin[]>(
     () => (phase === 'result' && pick && !last?.mapCorrect ? [{ lngLat: pick.lngLat, color: RED }] : []),
@@ -241,6 +366,7 @@ function MapGame({
         answers={answers}
         total={total}
         mode={mode}
+        score={score}
         elapsed={Math.min(elapsed, budget ?? elapsed)}
         timeUp={timeUp}
         bestKey={bestKey}
@@ -250,31 +376,27 @@ function MapGame({
   }
 
   const mapScore = answers.filter((a) => a.mapCorrect).length
-  const nameScore = answers.filter((a) => a.nameCorrect).length
   const showName = mode === 'name' || phase === 'result' || nameResult != null
+  const showFlag = mode !== 'name' || flagHint || phase === 'result'
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
+    <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-2">
-          <Stat label={mode === 'flag-name' ? 'Map' : 'Score'} value={`${mapScore}/${total}`} tone="good" />
-          {mode === 'flag-name' ? (
-            <Stat label="Names" value={`${nameScore}/${total}`} tone="good" />
-          ) : (
-            <Stat label="Place" value={`${index + 1}/${total}`} />
-          )}
+          <ScoreStat board={score} />
+          <Stat label="Place" value={`${index + 1}/${total}`} />
           <ClockStat elapsed={elapsed} remaining={remaining} />
-          <Stat label="Misses" value={answers.length - mapScore} tone={answers.length - mapScore ? 'bad' : 'default'} />
+          <Stat label="Found" value={`${mapScore} · 🔥${streak}`} tone="good" />
         </div>
         <ProgressBar value={index} max={total} />
 
         <div ref={cardRef} className="rounded-2xl bg-slate-900/60 p-5 ring-1 ring-white/10">
-          {mode !== 'name' && (
+          {showFlag && (
             <FlagImage key={target.id} src={target.flagUrl} eager className="mx-auto aspect-[3/2] w-full max-w-64" />
           )}
           <div className="mt-3 min-h-14 text-center" aria-live="polite">
             {showName ? (
-              <div className={mode === 'name' && phase !== 'result' ? 'text-2xl font-bold text-white' : 'animate-pop'}>
+              <div className="animate-pop">
                 <div
                   className={`font-bold ${mode === 'name' ? 'text-2xl' : 'text-xl'} ${
                     nameResult === false ? 'text-amber-300' : nameResult ? 'text-emerald-300' : 'text-white'
@@ -292,35 +414,26 @@ function MapGame({
           </div>
 
           {phase === 'name' && (
-            <form onSubmit={handleNameSubmit} className="mt-2 flex flex-col gap-2">
-              <input
-                ref={inputRef}
-                value={input}
-                onChange={(e) => handleNameChange(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && acceptName(false)}
-                placeholder="Type the name…"
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-label="Name"
-                className="rounded-xl bg-slate-950/80 px-3 py-2.5 text-white ring-1 ring-white/10 outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-sky-400"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <Button type="submit" variant="primary" disabled={!input.trim()}>
-                  Guess
-                </Button>
-                <Button type="button" onClick={() => acceptName(false)}>
-                  Don’t know
-                </Button>
-              </div>
-            </form>
+            <NameAnswer
+              key={`answer-${target.id}`}
+              target={target}
+              universe={pool}
+              speedTyping={speedTyping}
+              giveUpLabel="Don’t know"
+              onCorrect={nameCorrect}
+              onWrong={nameWrong}
+              onGiveUp={nameGiveUp}
+              onHint={(cost) => add('hint', cost)}
+            />
           )}
 
           {phase === 'map' && (
             <div className="mt-2 text-center">
+              {factsHint && <Facts world={world} country={target} />}
               <p className="text-sm text-sky-300">👆 Click it on the globe</p>
+              <HintBar hints={mapHints} className="mt-3" />
               <Button variant="ghost" className="mt-2 text-xs" onClick={() => reveal(false, null)}>
-                Show me
+                Show me (0 points)
               </Button>
             </div>
           )}
@@ -328,7 +441,9 @@ function MapGame({
           {phase === 'result' && last && (
             <div className="mt-2 animate-pop text-center">
               {last.mapCorrect ? (
-                <p className="font-semibold text-emerald-300">✓ Found it</p>
+                <p className="font-semibold text-emerald-300">
+                  ✓ Found it <span className="text-amber-300">{fmtPoints(last.points)}</span>
+                </p>
               ) : (
                 <>
                   <p className="font-semibold text-rose-300">
@@ -337,6 +452,7 @@ function MapGame({
                       ? 'Here it is'
                       : `${last.distance.toLocaleString()} km off${pick?.id ? ` (that was ${nameOf(pick.id)})` : ''}`}
                   </p>
+                  <p className="text-sm text-amber-300">{fmtPoints(last.points)} points for this one</p>
                   <Button variant="primary" className="mt-3 w-full" onClick={goNext}>
                     Next <kbd className="font-mono text-xs text-slate-700">Enter</kbd>
                   </Button>
@@ -355,6 +471,7 @@ function MapGame({
         world={world}
         fills={fills}
         pins={pins}
+        showStates={showStates}
         pickable={phase === 'map'}
         onPick={handlePick}
         className="aspect-square w-full max-h-[78vh] rounded-3xl bg-slate-950/40 ring-1 ring-white/5"
@@ -363,7 +480,30 @@ function MapGame({
   )
 }
 
-const NAME_BY_ID = new Map(flagsData.map((c) => [c.id, c.name]))
+const fmtPoints = (n: number) => (n >= 0 ? `+${n}` : `−${Math.abs(n)}`)
+
+function Facts({ world, country }: { world: World; country: Country }) {
+  const capital = capitalOf(country)
+  const pop = populationOf(country)
+  const area = world.shapeById.get(country.id)?.areaKm2
+  const point = world.points[country.id]
+  const facts = [
+    capital && `🏛 Capital: ${capital}`,
+    pop && `👥 Population: ~${formatPopulation(pop)}`,
+    area && `📐 Area: ~${Math.round(area).toLocaleString()} km²`,
+    point && `🧭 ${point[1] >= 0 ? 'Northern' : 'Southern'} and ${point[0] >= 0 ? 'Eastern' : 'Western'} hemisphere`,
+    country.kind === 'territory' && country.sovereign && `🏳️ Belongs to: ${country.sovereign}`,
+  ].filter(Boolean)
+  return (
+    <ul className="mb-3 animate-fade-in space-y-0.5 rounded-xl bg-violet-500/10 px-3 py-2 text-left text-sm text-violet-100 ring-1 ring-violet-400/30">
+      {facts.map((f) => (
+        <li key={String(f)}>{f}</li>
+      ))}
+    </ul>
+  )
+}
+
+const NAME_BY_ID = new Map(allFlags.map((c) => [c.id, c.name]))
 function nameOf(id: string): string {
   return NAME_BY_ID.get(id) ?? 'somewhere else'
 }
@@ -372,6 +512,7 @@ function MapSummary({
   answers,
   total,
   mode,
+  score,
   elapsed,
   timeUp,
   bestKey,
@@ -380,6 +521,7 @@ function MapSummary({
   answers: Answer[]
   total: number
   mode: Mode
+  score: ReturnType<typeof useScore>
   elapsed: number
   timeUp: boolean
   bestKey: string
@@ -387,62 +529,53 @@ function MapSummary({
 }) {
   const mapScore = answers.filter((a) => a.mapCorrect).length
   const nameScore = answers.filter((a) => a.nameCorrect).length
-  const score = mode === 'flag-name' ? mapScore + nameScore : mapScore
+  const correct = mode === 'flag-name' ? mapScore + nameScore : mapScore
   const max = mode === 'flag-name' ? total * 2 : total
-  const [{ previous, isNewBest }] = useState<{ previous: BestResult | null; isNewBest: boolean }>(() => {
-    const previous = readBest(bestKey)
-    return { previous, isNewBest: saveBest(bestKey, { score, total: max, timeMs: elapsed }) }
-  })
   const misses = answers.filter((a) => !a.mapCorrect || a.nameCorrect === false)
   const distances = answers.filter((a) => !a.mapCorrect && a.distance != null).map((a) => a.distance!)
   const avgMiss = distances.length ? Math.round(distances.reduce((s, d) => s + d, 0) / distances.length) : null
-  const pct = max ? Math.round((score / max) * 100) : 0
+  const pct = max ? Math.round((correct / max) * 100) : 0
 
   return (
     <div className="mx-auto max-w-3xl animate-pop text-center">
       <div className="rounded-3xl bg-slate-900/60 p-8 ring-1 ring-white/10">
         <div className="text-6xl">{timeUp ? '⏰' : pct === 100 ? '🏆' : pct >= 70 ? '🎉' : '🧭'}</div>
         {timeUp && <p className="mt-2 font-semibold text-rose-300">Time is up!</p>}
-        <h2 className="mt-4 text-3xl font-bold text-white">
-          {score}/{max}
+        <h2 className="mt-4 text-2xl font-bold text-white">
+          {mapScore}/{total} found{mode === 'flag-name' && ` · ${nameScore}/${total} named`}
         </h2>
         <p className="text-slate-400">
-          {mode === 'flag-name' && `${mapScore} on the map + ${nameScore} names · `}
           {pct}% · {formatTime(elapsed)}
           {avgMiss != null && ` · misses were ${avgMiss.toLocaleString()} km off on average`}
         </p>
-        {isNewBest ? (
-          <p className="mt-3 inline-block rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-400/40">
-            ★ New personal best
-          </p>
-        ) : (
-          previous && (
-            <p className="mt-3 text-sm text-slate-400">
-              Best: {previous.score}/{previous.total} in {formatTime(previous.timeMs)}
-            </p>
-          )
-        )}
-        <div>
-          <Button variant="primary" className="mt-6" onClick={onRestart}>
-            Play again
-          </Button>
-        </div>
+        <ScoreSummary board={score} bestKey={bestKey} score={correct} total={max} timeMs={elapsed} />
+        <Button variant="primary" className="mt-6" onClick={onRestart}>
+          Play again
+        </Button>
       </div>
-      {misses.length > 0 && (
+      {answers.length > 0 && (
         <div className="mt-8 text-left">
-          <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">To review</h3>
+          <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">
+            Round details {misses.length > 0 && `· ${misses.length} to review`}
+          </h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {misses.map(({ country, mapCorrect, nameCorrect, distance }) => (
-              <div key={country.id} className="rounded-xl bg-slate-900/60 p-3 ring-1 ring-white/5">
+            {answers.map(({ country, mapCorrect, nameCorrect, distance, points }) => (
+              <div
+                key={country.id}
+                className={`rounded-xl bg-slate-900/60 p-3 ring-1 ${mapCorrect && nameCorrect !== false ? 'ring-emerald-400/20' : 'ring-rose-400/30'}`}
+              >
                 <FlagImage src={country.flagUrl} alt={`Flag of ${country.name}`} className="aspect-[3/2] w-full" />
                 <div className="mt-2 text-center text-sm font-medium text-slate-200">{country.name}</div>
                 <div className="text-center text-[11px] text-slate-500">
                   {[
-                    !mapCorrect && (distance == null ? 'not placed' : `${distance.toLocaleString()} km off`),
+                    mapCorrect ? 'found' : distance == null ? 'not placed' : `${distance.toLocaleString()} km off`,
                     nameCorrect === false && 'name missed',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
+                </div>
+                <div className={`text-center text-xs font-semibold ${points < 0 ? 'text-rose-300' : 'text-amber-300'}`}>
+                  {fmtPoints(points)}
                 </div>
               </div>
             ))}
