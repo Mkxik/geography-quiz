@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Country } from '../data/flagsData'
 import { useGameClock } from '../hooks/useGameClock'
+import { useGameRunning } from '../lib/gameGuard'
 import { describe } from '../lib/describe'
 import { flash, preload, shake } from '../lib/feedback'
 import { sample, shuffle } from '../lib/random'
@@ -29,6 +30,7 @@ export function TypedGame({
   speedTyping,
   bestKey,
   onRestart,
+  onChangeSettings,
 }: {
   pool: Country[]
   /** Every place an answer could be (for speed typing and the 4-choices hint). */
@@ -38,6 +40,7 @@ export function TypedGame({
   speedTyping: boolean
   bestKey: string
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const [queue] = useState(() => (count ? sample(pool, count) : shuffle(pool)))
   const [index, setIndex] = useState(0)
@@ -55,6 +58,7 @@ export function TypedGame({
   const current = finished ? undefined : queue[index]
   const budget = timeBudgetMs(level, total)
   const { elapsed, remaining } = useGameClock({ running: !finished, budgetMs: budget, onTimeUp: () => setTimeUp(true) })
+  useGameRunning(!finished)
 
   // When the current flag appeared, on the round clock.
   const shownAt = useRef(0)
@@ -125,6 +129,7 @@ export function TypedGame({
         timeUp={timeUp}
         bestKey={bestKey}
         onRestart={onRestart}
+        onChangeSettings={onChangeSettings}
       />
     )
   }
@@ -193,6 +198,7 @@ function TypedSummary({
   timeUp,
   bestKey,
   onRestart,
+  onChangeSettings,
 }: {
   score: ReturnType<typeof useScore>
   correct: number
@@ -203,6 +209,7 @@ function TypedSummary({
   timeUp: boolean
   bestKey: string
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const pct = total ? Math.round((correct / total) * 100) : 0
   const review = [...missed, ...unanswered]
@@ -220,9 +227,12 @@ function TypedSummary({
           {correct > 0 && ` · ${(elapsed / 1000 / Math.max(1, correct + missed.length)).toFixed(1)} s per flag`}
         </p>
         <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={elapsed} />
-        <Button variant="primary" className="mt-6" onClick={onRestart}>
-          Play again
-        </Button>
+        <div className="mt-6 flex justify-center gap-2">
+          <Button onClick={onChangeSettings}>⚙ Change settings</Button>
+          <Button variant="primary" onClick={onRestart}>
+            Play again
+          </Button>
+        </div>
       </div>
       {review.length > 0 && (
         <div className="mt-8 text-left">

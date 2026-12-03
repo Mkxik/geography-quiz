@@ -1,5 +1,6 @@
-import { geoDistance, geoGraticule10, geoInterpolate, geoOrthographic, geoPath, type GeoProjection } from 'd3-geo'
+import { geoDistance, geoGraticule10, geoInterpolate, geoOrthographic, geoPath, type GeoContext, type GeoProjection } from 'd3-geo'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
+import { globeGeometry, lodFor, partAt } from '../lib/globeGeometry'
 import { shapeAt, type World } from '../lib/world'
 
 export interface GlobeHandle {
@@ -41,9 +42,6 @@ const LAND_HOVER = '#475569'
 const BORDER = '#0f172a'
 const STATE_BORDER = 'rgba(148, 163, 184, 0.45)'
 const DOT = '#cbd5e1'
-/** Coarser adaptive resampling while moving, full detail when the globe comes to rest. */
-const PRECISION_MOVING = 1.5
-const PRECISION_IDLE = 0.35
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
@@ -90,11 +88,15 @@ export function Globe({ world, fills, pins, showStates = false, onPick, pickable
     props.current = { fills, pins, onPick, pickable, showStates }
   })
 
-  function projection(precision = PRECISION_IDLE): GeoProjection {
+  /**
+   * No adaptive resampling (precision 0): the level of detail already keeps segments short, and
+   * resampling was most of the cost of a frame.
+   */
+  function projection(): GeoProjection {
     const { w, h } = size.current
     return geoOrthographic()
       .clipAngle(90)
-      .precision(precision)
+      .precision(0)
       .translate([w / 2, h / 2])
       .scale((Math.min(w, h) / 2 - 4) * view.current.zoom)
       .rotate(view.current.rotate)
@@ -120,7 +122,7 @@ export function Globe({ world, fills, pins, showStates = false, onPick, pickable
     const { w, h, dpr } = size.current
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    const proj = projection(moving.current ? PRECISION_MOVING : PRECISION_IDLE)
+    const proj = projection()
     const path = geoPath(proj, ctx)
     const { fills: fillMap, pins: pinList, showStates: states } = props.current
     const special = (id: string) => fillMap?.has(id) || hover.current === id
@@ -142,44 +144,83 @@ export function Globe({ world, fills, pins, showStates = false, onPick, pickable
     ctx.lineWidth = 1
     ctx.stroke()
 
-    // Plain land in one path / one fill; highlighted shapes on top, one by one.
+    // Only polygons that can be on screen, at the detail this zoom can show; each projected once
+    // into a Path2D that is then filled and stroked.
+    const geometry = globeGeometry(world)
+    const lod = lodFor(r)
+    const viewCenter = center()
+    const viewRadius = Math.asin(Math.min(1, Math.hypot(w / 2, h / 2) / r))
+    const trace = (id: string, target: Path2D) => {
+      const project = geoPath(proj, target as unknown as GeoContext)
+      for (const part of geometry.parts.get(id) ?? []) {
+        if (geoDistance(viewCenter, part.center) - part.radius >= viewRadius) continue
+        const polygon = partAt(part, lod)
+        if (polygon) project(polygon)
+      }
+    }
+
     const base = world.shapes.filter((s) => !isState(s.id))
     const stateShapes = states ? world.shapes.filter((s) => isState(s.id)) : []
-    ctx.beginPath()
-    for (const shape of base) if (!special(shape.id)) path(shape.feature)
-    ctx.fillStyle = LAND
-    ctx.fill()
-    for (const shape of [...base, ...stateShapes]) {
-      if (!special(shape.id)) continue
-      ctx.beginPath()
-      path(shape.feature)
-      ctx.fillStyle = fillMap?.get(shape.id) ?? LAND_HOVER
-      ctx.fill()
+    const land = new Path2D()
+    const borders = new Path2D()
+    const highlighted: [string, Path2D][] = []
+    for (const shape of base) {
+      if (special(shape.id)) {
+        const own = new Path2D()
+        trace(shape.id, own)
+        highlighted.push([shape.id, own])
+        borders.addPath(own)
+      } else trace(shape.id, land)
     }
-    ctx.beginPath()
-    for (const shape of base) path(shape.feature)
+    borders.addPath(land)
+    ctx.fillStyle = LAND
+    ctx.fill(land)
+    const stateBorders = new Path2D()
+    for (const shape of stateShapes) {
+      trace(shape.id, stateBorders)
+      if (special(shape.id)) {
+        const own = new Path2D()
+        trace(shape.id, own)
+        highlighted.push([shape.id, own])
+      }
+    }
+    for (const [id, own] of highlighted) {
+      ctx.fillStyle = fillMap?.get(id) ?? LAND_HOVER
+      ctx.fill(own)
+    }
     ctx.strokeStyle = BORDER
     ctx.lineWidth = 0.6
-    ctx.stroke()
+    ctx.stroke(borders)
     if (stateShapes.length) {
-      ctx.beginPath()
-      for (const shape of stateShapes) path(shape.feature)
       ctx.strokeStyle = STATE_BORDER
-      ctx.lineWidth = 0.6
-      ctx.stroke()
+      ctx.stroke(stateBorders)
     }
 
     const dotRadius = clamp(2.5 + view.current.zoom * 0.12, 2.5, 5)
+    const plainDots = new Path2D()
+    const colouredDots: [number, number, number, string][] = []
     for (const id of visibleDots()) {
       const p = world.points[id]
       if (!isVisible(p)) continue
       const [x, y] = proj(p)!
+      const fill = fillMap?.get(id)
+      if (fill) colouredDots.push([x, y, dotRadius + 2, fill])
+      else if (hover.current === id) colouredDots.push([x, y, dotRadius, '#ffffff'])
+      else {
+        plainDots.moveTo(x + dotRadius, y)
+        plainDots.arc(x, y, dotRadius, 0, Math.PI * 2)
+      }
+    }
+    ctx.lineWidth = 1
+    ctx.strokeStyle = BORDER
+    ctx.fillStyle = DOT
+    ctx.fill(plainDots)
+    ctx.stroke(plainDots)
+    for (const [x, y, radius, colour] of colouredDots) {
       ctx.beginPath()
-      ctx.arc(x, y, fillMap?.has(id) ? dotRadius + 2 : dotRadius, 0, Math.PI * 2)
-      ctx.fillStyle = fillMap?.get(id) ?? (hover.current === id ? '#ffffff' : DOT)
+      ctx.arc(x, y, radius, 0, Math.PI * 2)
+      ctx.fillStyle = colour
       ctx.fill()
-      ctx.lineWidth = 1
-      ctx.strokeStyle = BORDER
       ctx.stroke()
     }
 
@@ -207,13 +248,12 @@ export function Globe({ world, fills, pins, showStates = false, onPick, pickable
     frame.current ??= requestAnimationFrame(draw)
   }
 
-  /** Marks the globe as moving (coarse drawing) and schedules one crisp redraw once it stops. */
+  /** Marks the globe as moving, which pauses hover hit-testing until it has been still for a moment. */
   function touch() {
     moving.current = true
     if (idleTimer.current) clearTimeout(idleTimer.current)
     idleTimer.current = setTimeout(() => {
       moving.current = false
-      redraw()
     }, 140)
   }
 

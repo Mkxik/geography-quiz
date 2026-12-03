@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlagImage } from '../components/FlagImage'
 import { HintBar } from '../components/HintBar'
 import { ScoreStat, ScoreSummary } from '../components/Score'
-import { Button, PageHeader, ProgressBar, Stat } from '../components/ui'
+import { SettingsSummary, SetupField, SetupPanel } from '../components/GameSetup'
+import { Button, PageHeader, ProgressBar, Stat, Toggle } from '../components/ui'
+import { useGameRunning } from '../lib/gameGuard'
 import { flagsData, type Country, type SimilarityGroup } from '../data/flagsData'
 import { flash, preload, shake } from '../lib/feedback'
 import { buildGroups } from '../lib/groups'
@@ -37,43 +39,57 @@ function buildRounds(countries: Country[], length: number | 'all'): Round[] {
 export default function Doppelgangers() {
   const [length, setLength] = useState<number | 'all'>(25)
   const [includeTerritories, setIncludeTerritories] = useState(true)
+  const [playing, setPlaying] = useState(false)
   const [round, setRound] = useState(0)
 
   const pool = useMemo(() => flagsData.filter((c) => includeTerritories || !c.isTerritory), [includeTerritories])
+  const summary = [length === 'all' ? 'All questions' : `${length} questions`, includeTerritories ? 'With territories' : 'Countries only']
 
   return (
     <div className="animate-fade-in">
       <PageHeader title="Doppelgängers" subtitle="Hardcore mode: each question shows 2–6 flags that look alike.">
-        <div className="flex rounded-xl bg-slate-900 p-1 ring-1 ring-white/10" role="group" aria-label="Round length">
-          {[...ROUND_SIZES, 'all' as const].map((size) => (
-            <button
-              key={size}
-              onClick={() => setLength(size)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                length === size ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {size === 'all' ? 'All' : size}
-            </button>
-          ))}
-        </div>
-        <label className="flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2.5 text-sm text-slate-300 ring-1 ring-white/10">
-          <input
-            type="checkbox"
-            checked={includeTerritories}
-            onChange={(e) => setIncludeTerritories(e.target.checked)}
-            className="accent-sky-500"
-          />
-          Territories
-        </label>
+        {playing && <SettingsSummary items={summary} onEnd={() => setPlaying(false)} />}
       </PageHeader>
-      <DoppelgangerGame
-        key={`${length}-${includeTerritories}-${round}`}
-        pool={pool}
-        length={length}
-        bestKey={`doppelgangers:${length}:${includeTerritories ? 'all' : 'sovereign'}`}
-        onRestart={() => setRound((r) => r + 1)}
-      />
+      {playing ? (
+        <DoppelgangerGame
+          key={round}
+          pool={pool}
+          length={length}
+          bestKey={`doppelgangers:${length}:${includeTerritories ? 'all' : 'sovereign'}`}
+          onRestart={() => setRound((r) => r + 1)}
+          onChangeSettings={() => setPlaying(false)}
+        />
+      ) : (
+        <SetupPanel
+          onStart={() => {
+            setRound((r) => r + 1)
+            setPlaying(true)
+          }}
+        >
+          <SetupField label="Questions">
+            <div className="flex rounded-xl bg-slate-900 p-1 ring-1 ring-white/10" role="group" aria-label="Round length">
+              {[...ROUND_SIZES, 'all' as const].map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  aria-pressed={length === size}
+                  onClick={() => setLength(size)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    length === size ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {size === 'all' ? 'All' : size}
+                </button>
+              ))}
+            </div>
+          </SetupField>
+          <SetupField label="Flags">
+            <Toggle checked={includeTerritories} onChange={setIncludeTerritories}>
+              Territories
+            </Toggle>
+          </SetupField>
+        </SetupPanel>
+      )}
     </div>
   )
 }
@@ -88,11 +104,13 @@ function DoppelgangerGame({
   length,
   bestKey,
   onRestart,
+  onChangeSettings,
 }: {
   pool: Country[]
   length: number | 'all'
   bestKey: string
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const [rounds] = useState(() => buildRounds(pool, length))
   const [index, setIndex] = useState(0)
@@ -110,6 +128,7 @@ function DoppelgangerGame({
   const score = useScore(1)
 
   const current = rounds[index] as Round | undefined
+  useGameRunning(!!current)
   const answeredCorrectly = picked !== null && picked === current?.target.id
 
   useEffect(() => {
@@ -171,6 +190,7 @@ function DoppelgangerGame({
         bestKey={bestKey}
         timeMs={timeMs}
         onRestart={onRestart}
+        onChangeSettings={onChangeSettings}
       />
     )
   }
@@ -280,6 +300,7 @@ function Summary({
   bestKey,
   timeMs,
   onRestart,
+  onChangeSettings,
 }: {
   score: ReturnType<typeof useScore>
   correct: number
@@ -289,6 +310,7 @@ function Summary({
   bestKey: string
   timeMs: number
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const pct = total ? Math.round((correct / total) * 100) : 0
   return (
@@ -302,9 +324,12 @@ function Summary({
           {pct}% correct · best streak {bestStreak}
         </p>
         <ScoreSummary board={score} bestKey={bestKey} score={correct} total={total} timeMs={timeMs} />
-        <Button variant="primary" className="mt-6" onClick={onRestart}>
-          New set
-        </Button>
+        <div className="mt-6 flex justify-center gap-2">
+          <Button onClick={onChangeSettings}>⚙ Change settings</Button>
+          <Button variant="primary" onClick={onRestart}>
+            New set
+          </Button>
+        </div>
       </div>
       {mistakes.length > 0 && (
         <div className="mt-8">

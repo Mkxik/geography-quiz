@@ -194,7 +194,7 @@ export function NameAnswer({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-2">
         <input
           ref={inputRef}
           value={input}
@@ -212,13 +212,13 @@ export function NameAnswer({
           autoCorrect="off"
           spellCheck={false}
           aria-label="Name"
-          className="min-w-0 flex-1 rounded-xl bg-slate-950/80 px-4 py-3 text-lg text-white ring-1 ring-white/10 outline-none transition-shadow placeholder:text-slate-500 focus:ring-2 focus:ring-sky-400 disabled:opacity-60"
+          className="w-full rounded-xl bg-slate-950/80 px-4 py-3 text-lg text-white ring-1 ring-white/10 outline-none transition-shadow placeholder:text-slate-500 focus:ring-2 focus:ring-sky-400 disabled:opacity-60"
         />
-        <div className="flex gap-2">
-          <Button type="submit" variant="primary" disabled={disabled || !input.trim()} className="flex-1 sm:flex-none">
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="submit" variant="primary" disabled={disabled || !input.trim()}>
             Guess
           </Button>
-          <Button type="button" onClick={onGiveUp} disabled={disabled} className="flex-1 sm:flex-none">
+          <Button type="button" onClick={onGiveUp} disabled={disabled}>
             {giveUpLabel}
           </Button>
         </div>
@@ -253,7 +253,7 @@ export function NameAnswer({
         )}
       </div>
 
-      <HintBar hints={hints} className="mt-2" />
+      <HintBar hints={hints} className="mt-3 border-t border-white/5 pt-3" />
     </div>
   )
 }

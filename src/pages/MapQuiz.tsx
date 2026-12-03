@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ClockStat } from '../components/ClockStat'
 import { FlagImage } from '../components/FlagImage'
 import { Globe, type GlobeHandle, type GlobePick, type GlobePin } from '../components/Globe'
+import { SettingsSummary, SetupField, SetupPanel } from '../components/GameSetup'
 import { HintBar, type Hint } from '../components/HintBar'
 import { KindToggles } from '../components/KindToggles'
 import { NameAnswer, type NameResult } from '../components/NameAnswer'
@@ -10,14 +11,15 @@ import { ScoreStat, ScoreSummary } from '../components/Score'
 import { TimeLevelSelect } from '../components/TimeLevelSelect'
 import { Button, PageHeader, ProgressBar, Select, Stat, Toggle } from '../components/ui'
 import { allFlags, type Country } from '../data/flagsData'
-import { kindKey, type KindSet } from '../lib/kinds'
+import { kindKey, kindsLabel, type KindSet } from '../lib/kinds'
 import { useGameClock } from '../hooks/useGameClock'
+import { useGameRunning } from '../lib/gameGuard'
 import { describe } from '../lib/describe'
 import { capitalOf, formatPopulation, populationOf, regionOf } from '../lib/facts'
 import { flash, preload, shake } from '../lib/feedback'
 import { sample } from '../lib/random'
 import { multiplierFor, POINTS, proximityPoints, speedBonus, streakBonus, useScore } from '../lib/scoring'
-import { formatTime, timeBudgetMs, type TimeLevel } from '../lib/timing'
+import { formatTime, timeBudgetMs, timeLevelLabel, type TimeLevel } from '../lib/timing'
 import { distanceKm, framing, hasLocation, loadWorld, nearestIds, toleranceKm, type World } from '../lib/world'
 
 type Mode = 'flag' | 'flag-name' | 'name'
@@ -47,6 +49,7 @@ export default function MapQuiz() {
   const [kinds, setKinds] = useState<KindSet>({ country: true, territory: false, 'us-state': false })
   const [speedTyping, setSpeedTyping] = useState(false)
   const [level, setLevel] = useState<TimeLevel>('relaxed')
+  const [playing, setPlaying] = useState(false)
   const [round, setRound] = useState(0)
 
   useEffect(() => {
@@ -59,41 +62,67 @@ export default function MapQuiz() {
   )
   const n = Math.min(Number(count), pool.length)
   const poolKey = kindKey(kinds)
+  const typing = mode === 'flag-name' && speedTyping
+  const modeInfo = MODES.find((m) => m.value === mode)!
+
+  const summary = [modeInfo.label, `${n} places`, kindsLabel(kinds), ...(typing ? ['⚡ Speed typing'] : []), timeLevelLabel(level)]
 
   return (
     <div className="animate-fade-in">
-      <PageHeader title="Map Quiz" subtitle={MODES.find((m) => m.value === mode)!.hint}>
-        <Select value={mode} onChange={setMode} options={MODES} label="Mode" />
-        <Select value={count} onChange={setCount} options={COUNT_OPTIONS} label="Number of places" />
-        <KindToggles value={kinds} onChange={setKinds} />
-        {mode === 'flag-name' && (
-          <Toggle checked={speedTyping} onChange={setSpeedTyping}>
-            ⚡ Speed typing
-          </Toggle>
-        )}
-        <TimeLevelSelect value={level} onChange={setLevel} />
+      <PageHeader title="Map Quiz" subtitle={modeInfo.hint}>
+        {playing && <SettingsSummary items={summary} onEnd={() => setPlaying(false)} />}
       </PageHeader>
       {error ? (
         <p className="text-center text-rose-300">Could not load the map: {error}</p>
-      ) : !world ? (
-        <div className="flex h-96 items-center justify-center text-slate-400">
-          <span className="animate-pulse">Loading the globe…</span>
-        </div>
-      ) : n === 0 ? (
-        <p className="text-center text-slate-400">Pick countries, territories, US states or any mix.</p>
-      ) : (
+      ) : playing && world ? (
         <MapGame
-          key={`${mode}-${poolKey}-${n}-${speedTyping}-${level}-${round}`}
+          key={round}
           world={world}
           pool={pool}
           count={n}
           mode={mode}
           level={level}
-          speedTyping={mode === 'flag-name' && speedTyping}
+          speedTyping={typing}
           showStates={kinds['us-state']}
-          bestKey={`map:${mode}:${poolKey}:${n}:${mode === 'flag-name' && speedTyping ? 'speed' : 'type'}:${level}`}
+          bestKey={`map:${mode}:${poolKey}:${n}:${typing ? 'speed' : 'type'}:${level}`}
           onRestart={() => setRound((r) => r + 1)}
+          onChangeSettings={() => setPlaying(false)}
         />
+      ) : (
+        <SetupPanel
+          onStart={() => {
+            setRound((r) => r + 1)
+            setPlaying(true)
+          }}
+          disabled={!world || n === 0}
+          note={
+            !world ? (
+              <span className="animate-pulse">Loading the globe…</span>
+            ) : n === 0 ? (
+              'Pick countries, territories, US states or any mix.'
+            ) : (
+              `${n} places out of ${pool.length}`
+            )
+          }
+        >
+          <SetupField label="Mode">
+            <Select value={mode} onChange={setMode} options={MODES} label="Mode" />
+          </SetupField>
+          <SetupField label="Places">
+            <Select value={count} onChange={setCount} options={COUNT_OPTIONS} label="Number of places" />
+            <KindToggles value={kinds} onChange={setKinds} />
+          </SetupField>
+          {mode === 'flag-name' && (
+            <SetupField label="Typing">
+              <Toggle checked={speedTyping} onChange={setSpeedTyping}>
+                ⚡ Speed typing (3 letters are enough, fewer points)
+              </Toggle>
+            </SetupField>
+          )}
+          <SetupField label="Time limit">
+            <TimeLevelSelect value={level} onChange={setLevel} />
+          </SetupField>
+        </SetupPanel>
       )}
     </div>
   )
@@ -120,6 +149,7 @@ function MapGame({
   showStates,
   bestKey,
   onRestart,
+  onChangeSettings,
 }: {
   world: World
   pool: Country[]
@@ -130,6 +160,7 @@ function MapGame({
   showStates: boolean
   bestKey: string
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const [queue] = useState(() => sample(pool, count))
   const [index, setIndex] = useState(0)
@@ -163,6 +194,7 @@ function MapGame({
     budgetMs: budget,
     onTimeUp: () => setTimeUp(true),
   })
+  useGameRunning(!finished)
   const last = phase === 'result' ? answers[answers.length - 1] : null
 
   // Start of the current phase on the round clock, for the speed bonuses.
@@ -371,6 +403,7 @@ function MapGame({
         timeUp={timeUp}
         bestKey={bestKey}
         onRestart={onRestart}
+        onChangeSettings={onChangeSettings}
       />
     )
   }
@@ -517,6 +550,7 @@ function MapSummary({
   timeUp,
   bestKey,
   onRestart,
+  onChangeSettings,
 }: {
   answers: Answer[]
   total: number
@@ -526,6 +560,7 @@ function MapSummary({
   timeUp: boolean
   bestKey: string
   onRestart: () => void
+  onChangeSettings: () => void
 }) {
   const mapScore = answers.filter((a) => a.mapCorrect).length
   const nameScore = answers.filter((a) => a.nameCorrect).length
@@ -549,9 +584,12 @@ function MapSummary({
           {avgMiss != null && ` · misses were ${avgMiss.toLocaleString()} km off on average`}
         </p>
         <ScoreSummary board={score} bestKey={bestKey} score={correct} total={max} timeMs={elapsed} />
-        <Button variant="primary" className="mt-6" onClick={onRestart}>
-          Play again
-        </Button>
+        <div className="mt-6 flex justify-center gap-2">
+          <Button onClick={onChangeSettings}>⚙ Change settings</Button>
+          <Button variant="primary" onClick={onRestart}>
+            Play again
+          </Button>
+        </div>
       </div>
       {answers.length > 0 && (
         <div className="mt-8 text-left">

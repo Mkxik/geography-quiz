@@ -41,6 +41,8 @@ The app uses hash routing (`/#/classic`), so links keep working on Pages without
 | `#/doppelgangers` | **C · Doppelgängers**: pick the right flag from 2 to 6 lookalikes in the same `similarityGroup` |
 | `#/explorer` | **D · Explorer**: filter the gallery by color (all / any / only these), feature, continent and name |
 
+Games start from a settings card (mode, flags, typing, time level) and keep those settings until the round ends or you end it. While a round is running, leaving it (header links, Back, End game, reload) asks for confirmation first.
+
 ## Time levels
 
 Classic, Random and Map Quiz take a time level: Relaxed (stopwatch only), Easy 20 s, Medium 10 s, Hard 6 s, Expert 3 s per flag. The budget is for the whole round (Map Quiz stretches it ×1.2–2.5); when it runs out, the remaining flags count as not reached. The best result per configuration is kept in localStorage.
@@ -75,9 +77,12 @@ src/
   lib/facts.ts          region / capital / population for hints (data/regions.json, data/capitals.ts)
   lib/learning.ts       Leitner boxes for the Learn mode
   lib/world.ts          loads world.json, hit testing, distances
+  lib/globeGeometry.ts  globe drawing data: per-polygon culling caps, lazy simplified levels of detail
   components/Globe.tsx  canvas orthographic globe (d3-geo): rotate, zoom to cursor, pick, fly-to
   components/TypedGame  type-the-name round shared by Classic and Random
   components/NameAnswer answer field with speed typing and name hints (typing games + map quiz)
+  components/GameSetup  settings card before a game, read-only settings while playing
+  lib/gameGuard.ts      "a game is running" context; Layout blocks leaving it (useBlocker)
   lib/groups.ts         builds lookalike groups from similarityGroup
   lib/random.ts         shuffle / sample
   lib/feedback.ts       green/red flash + shake (Web Animations API)

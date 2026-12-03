@@ -1,8 +1,6 @@
 import type { FlagKind } from '../data/flagsData'
-import type { KindSet } from '../lib/kinds'
+import { KIND_GROUP_LABEL as LABEL, type KindSet } from '../lib/kinds'
 import { Toggle } from './ui'
-
-const LABEL: Record<FlagKind, string> = { country: 'Countries', territory: 'Territories', 'us-state': 'US states' }
 
 /** Countries / territories / US states, in any combination. */
 export function KindToggles({ value, onChange }: { value: KindSet; onChange: (value: KindSet) => void }) {

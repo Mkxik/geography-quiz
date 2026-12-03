@@ -3,6 +3,8 @@ import { FlagImage } from '../components/FlagImage'
 import { Button, PageHeader, ProgressBar, Stat } from '../components/ui'
 import { CONTINENTS, flagsData, type Continent, type Country } from '../data/flagsData'
 import { HintBar } from '../components/HintBar'
+import { useEndGameConfirm } from '../hooks/useEndGameConfirm'
+import { useGameRunning } from '../lib/gameGuard'
 import { ScoreStat, ScoreSummary } from '../components/Score'
 import { flash, shake } from '../lib/feedback'
 import { sample, shuffle } from '../lib/random'
@@ -24,6 +26,7 @@ export default function ContinentClicker() {
   const [continent, setContinent] = useState<Continent | null>(null)
   const [includeTerritories, setIncludeTerritories] = useState(true)
   const [round, setRound] = useState(0)
+  const { request, dialog } = useEndGameConfirm()
 
   const pools = useMemo(() => {
     const map = new Map<Continent, Country[]>()
@@ -40,11 +43,15 @@ export default function ContinentClicker() {
     return (
       <div className="animate-fade-in">
         <PageHeader title={`${CONTINENT_STYLE[continent].icon} ${continent}`} subtitle="Click the flag that matches the name.">
-          <Button variant="ghost" onClick={() => setContinent(null)}>
+          <span className="rounded-full bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 ring-1 ring-white/10">
+            {includeTerritories ? 'With territories' : 'Countries only'}
+          </span>
+          <Button variant="ghost" onClick={() => request(() => setContinent(null))}>
             ← Continents
           </Button>
-          <Button onClick={() => setRound((r) => r + 1)}>Restart</Button>
+          <Button onClick={() => request(() => setRound((r) => r + 1))}>Restart</Button>
         </PageHeader>
+        {dialog}
         <ClickerGame
           key={`${continent}-${round}`}
           pool={pools.get(continent)!}
@@ -185,6 +192,7 @@ function ClickerGame({
 
   const wrongCountry = wrong ? pool.find((c) => c.id === wrong.id) : undefined
   const done = !target
+  useGameRunning(!done)
   const accuracy = found.size + mistakes ? Math.round((found.size / (found.size + mistakes)) * 100) : 100
 
   return (
@@ -231,7 +239,8 @@ function ClickerGame({
                 )}
               </div>
               <HintBar
-                className="mt-1 !justify-start"
+                className="mt-1"
+                align="start"
                 hints={[
                   {
                     id: 'narrow',

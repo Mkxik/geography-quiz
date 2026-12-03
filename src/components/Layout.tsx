@@ -1,4 +1,8 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { NavLink, Outlet, useBlocker } from 'react-router-dom'
+import { END_GAME_TEXT } from '../hooks/useEndGameConfirm'
+import { GameGuardContext } from '../lib/gameGuard'
+import { ConfirmDialog } from './ConfirmDialog'
 
 const LINKS = [
   { to: '/classic', label: 'Classic', icon: '⌨️' },
@@ -11,6 +15,23 @@ const LINKS = [
 ]
 
 export function Layout() {
+  const [active, setActive] = useState(false)
+  const guard = useMemo(() => ({ active, setActive }), [active])
+
+  // Leaving the page while a game runs (header links, Back) waits for a confirmation.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => active && currentLocation.pathname !== nextLocation.pathname)
+  useEffect(() => {
+    if (!active && blocker.state === 'blocked') blocker.proceed()
+  }, [active, blocker])
+
+  // Reload or closing the tab: the browser shows its own "leave site?" prompt.
+  useEffect(() => {
+    if (!active) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [active])
+
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-20 border-b border-white/5 bg-slate-950/75 backdrop-blur-xl">
@@ -39,12 +60,17 @@ export function Layout() {
         </nav>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-10">
-        <Outlet />
+        <GameGuardContext.Provider value={guard}>
+          <Outlet />
+        </GameGuardContext.Provider>
       </main>
       <footer className="py-6 text-center text-xs text-slate-500">
         Flag images bundled with the app, originally from <a className="underline hover:text-slate-300" href="https://flagcdn.com" target="_blank" rel="noreferrer">flagcdn.com</a> · Map data{' '}
         <a className="underline hover:text-slate-300" href="https://www.naturalearthdata.com" target="_blank" rel="noreferrer">Natural Earth</a>
       </footer>
+      {blocker.state === 'blocked' && (
+        <ConfirmDialog {...END_GAME_TEXT} onConfirm={() => blocker.proceed()} onCancel={() => blocker.reset()} />
+      )}
     </div>
   )
 }

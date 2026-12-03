@@ -62,3 +62,8 @@ export function saveBest(key: string, result: Omit<BestResult, 'date'>): boolean
   }
   return true
 }
+
+export function timeLevelLabel(level: TimeLevel): string {
+  const l = TIME_LEVELS.find((t) => t.id === level)!
+  return `⏱ ${l.label}${l.secondsPerFlag ? ` · ${l.secondsPerFlag} s` : ''}`
+}
